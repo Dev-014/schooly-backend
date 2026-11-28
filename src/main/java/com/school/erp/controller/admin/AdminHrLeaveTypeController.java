@@ -83,4 +83,37 @@ public class AdminHrLeaveTypeController {
             @Valid @RequestBody StaffLeaveBalanceUpdateRequest request) {
         return ResponseEntity.ok(leaveService.updateStaffLeaveBalance(resolveSchoolId(pathSchoolId, paramSchoolId), staffId, request));
     }
+
+    @GetMapping("/leave-balances")
+    @PermissionRequired("leave_management.staff_leaves.view")
+    public ResponseEntity<List<StaffLeaveBalanceDTO>> getAllLeaveBalances(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId) {
+        return ResponseEntity.ok(leaveService.getAllSchoolLeaveBalances(resolveSchoolId(pathSchoolId, paramSchoolId)));
+    }
+
+    @PostMapping("/leave-types/allot-by-role")
+    @PermissionRequired("leave_management.staff_leaves.edit")
+    public ResponseEntity<List<StaffLeaveBalanceDTO>> allotByRole(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @RequestBody java.util.Map<String, Object> body) {
+        String roleName = body.get("role") != null ? String.valueOf(body.get("role")) : null;
+        java.util.Map<Long, java.math.BigDecimal> allotments = new java.util.HashMap<>();
+        Object raw = body.get("allotments");
+        if (raw instanceof java.util.Map<?, ?> rawMap) {
+            for (java.util.Map.Entry<?, ?> entry : rawMap.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    try {
+                        allotments.put(
+                                Long.valueOf(String.valueOf(entry.getKey())),
+                                new java.math.BigDecimal(String.valueOf(entry.getValue()))
+                        );
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+        }
+        return ResponseEntity.ok(leaveService.allotLeaveByRole(
+                resolveSchoolId(pathSchoolId, paramSchoolId), roleName, allotments));
+    }
 }

@@ -73,5 +73,15 @@ public class AdminHrLeaveController {
             @RequestParam(value = "schoolId", required = false) Long paramSchoolId) {
         return ResponseEntity.ok(leaveService.getAllLeaves(resolveSchoolId(pathSchoolId, paramSchoolId)));
     }
+
+    @DeleteMapping("/{leaveId}")
+    @PermissionRequired("leave_management.staff_leaves.edit")
+    public ResponseEntity<Void> deleteLeave(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @PathVariable Long leaveId) {
+        leaveService.deleteLeave(resolveSchoolId(pathSchoolId, paramSchoolId), leaveId);
+        return ResponseEntity.noContent().build();
+    }
 }
 

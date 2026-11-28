@@ -70,4 +70,14 @@ public class AdminHrAdvanceController {
 
         return ResponseEntity.ok(payrollService.updateAdvanceStatus(resolveSchoolId(pathSchoolId, paramSchoolId), id, effectiveStatus, effectiveRecovered));
     }
+
+    @DeleteMapping("/{id}")
+    @PermissionRequired("staff_hr.payroll.view")
+    public ResponseEntity<Void> deleteAdvance(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @PathVariable Long id) {
+        payrollService.deleteAdvance(resolveSchoolId(pathSchoolId, paramSchoolId), id);
+        return ResponseEntity.noContent().build();
+    }
 }

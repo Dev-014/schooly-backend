@@ -8,6 +8,8 @@ import com.school.erp.dto.hr.StaffAttendanceStatsDTO;
 import com.school.erp.dto.hr.StaffMonthlyAttendanceBreakdownDTO;
 import com.school.erp.entity.hr.Staff;
 import com.school.erp.entity.hr.StaffAttendance;
+import com.school.erp.entity.hr.StaffLeave;
+import com.school.erp.repository.hr.StaffLeaveRepository;
 import com.school.erp.repository.hr.StaffRepository;
 import com.school.erp.repository.hr.StaffAttendanceRepository;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +29,7 @@ public class StaffAttendanceService {
 
     private final StaffAttendanceRepository staffAttendanceRepository;
     private final StaffRepository staffRepository;
+    private final StaffLeaveRepository staffLeaveRepository;
 
     @Transactional
     public StaffAttendanceDTO markAttendance(Long schoolId, StaffAttendanceRequest request) {
@@ -46,7 +49,7 @@ public class StaffAttendanceService {
         attendance.setNotes(request.getNotes());
 
         if (request.getCheckInTime() != null && request.getCheckOutTime() != null) {
-            long minutes = Duration.between(request.getCheckInTime(), request.getCheckOutTime()).toMinutes();
+            long minutes = Math.max(0, Duration.between(request.getCheckInTime(), request.getCheckOutTime()).toMinutes());
             BigDecimal hours = BigDecimal.valueOf(minutes).divide(BigDecimal.valueOf(60), 2, RoundingMode.HALF_UP);
             attendance.setWorkingHours(hours);
         } else {
@@ -111,28 +114,43 @@ public class StaffAttendanceService {
         Map<Long, StaffAttendance> attendanceMap = attendances.stream()
                 .collect(Collectors.toMap(a -> a.getStaff().getId(), a -> a, (a1, a2) -> a1));
 
+        // Map of staffId -> approved leave covering this date
+        Map<Long, StaffLeave> approvedLeaveMap = staffLeaveRepository.findBySchoolId(schoolId).stream()
+                .filter(l -> "APPROVED".equalsIgnoreCase(l.getStatus())
+                        && l.getStaff() != null
+                        && l.getStartDate() != null
+                        && l.getEndDate() != null
+                        && !date.isBefore(l.getStartDate())
+                        && !date.isAfter(l.getEndDate()))
+                .collect(Collectors.toMap(l -> l.getStaff().getId(), l -> l, (l1, l2) -> l1));
+
         return staffList.stream().map(staff -> {
             StaffAttendance att = attendanceMap.get(staff.getId());
             if (att != null) {
                 return mapToDTO(att, staff);
             } else {
-                // Return default unmarked attendance DTO for registry
+                StaffLeave approvedLeave = approvedLeaveMap.get(staff.getId());
+                String defaultStatus = approvedLeave != null ? "ON_LEAVE" : "UNMARKED";
+                String defaultNote = approvedLeave != null && approvedLeave.getReason() != null
+                        ? "Approved Leave: " + approvedLeave.getReason()
+                        : (approvedLeave != null ? "Approved Leave" : null);
+                // Return default unmarked (or approved-leave) attendance DTO for registry
                 return StaffAttendanceDTO.builder()
                         .id(null)
                         .schoolId(schoolId)
                         .staffId(staff.getId())
-                        .staffName((staff.getFirstName() != null ? staff.getFirstName() : "") + " " +
-                                (staff.getLastName() != null ? staff.getLastName() : "").trim())
-                        .staffCode(staff.getBiometricId() != null ? staff.getBiometricId() : "STF-" + String.format("%04d", staff.getId()))
+                        .staffName(((staff.getFirstName() != null ? staff.getFirstName() : "") + " " +
+                                (staff.getLastName() != null ? staff.getLastName() : "")).trim())
+                        .staffCode(resolveStaffCode(staff))
                         .department(staff.getDepartment() != null ? staff.getDepartment() : "General")
                         .designation(staff.getDesignation() != null ? staff.getDesignation() : "Staff Member")
                         .photoUrl(staff.getPhotoUrl())
                         .attendanceDate(date)
-                        .status("UNMARKED")
+                        .status(defaultStatus)
                         .checkInTime(null)
                         .checkOutTime(null)
                         .workingHours(null)
-                        .notes(null)
+                        .notes(defaultNote)
                         .build();
             }
         }).collect(Collectors.toList());
@@ -183,6 +201,13 @@ public class StaffAttendanceService {
                 .build();
     }
 
+    private String resolveStaffCode(Staff staff) {
+        if (staff == null) return "STF-0000";
+        if (staff.getStaffCode() != null && !staff.getStaffCode().isBlank()) return staff.getStaffCode();
+        if (staff.getBiometricId() != null && !staff.getBiometricId().isBlank()) return staff.getBiometricId();
+        return "STF-" + String.format("%04d", staff.getId());
+    }
+
     private StaffAttendanceDTO mapToDTO(StaffAttendance attendance, Staff staff) {
         Staff effectiveStaff = staff != null ? staff : attendance.getStaff();
         String firstName = effectiveStaff != null && effectiveStaff.getFirstName() != null ? effectiveStaff.getFirstName() : "";
@@ -194,9 +219,7 @@ public class StaffAttendanceService {
                 .schoolId(attendance.getSchool() != null ? attendance.getSchool().getId() : null)
                 .staffId(effectiveStaff != null ? effectiveStaff.getId() : null)
                 .staffName(!staffName.isEmpty() ? staffName : "Staff #" + (effectiveStaff != null ? effectiveStaff.getId() : ""))
-                .staffCode(effectiveStaff != null && effectiveStaff.getBiometricId() != null
-                        ? effectiveStaff.getBiometricId()
-                        : "STF-" + String.format("%04d", effectiveStaff != null ? effectiveStaff.getId() : 0))
+                .staffCode(resolveStaffCode(effectiveStaff))
                 .department(effectiveStaff != null && effectiveStaff.getDepartment() != null ? effectiveStaff.getDepartment() : "General")
                 .designation(effectiveStaff != null && effectiveStaff.getDesignation() != null ? effectiveStaff.getDesignation() : "Staff Member")
                 .photoUrl(effectiveStaff != null ? effectiveStaff.getPhotoUrl() : null)
@@ -258,7 +281,7 @@ public class StaffAttendanceService {
         return StaffMonthlyAttendanceBreakdownDTO.builder()
                 .staffId(staff.getId())
                 .staffName(!fullName.isEmpty() ? fullName : "Staff #" + staff.getId())
-                .staffCode(staff.getBiometricId() != null ? staff.getBiometricId() : "STF-" + String.format("%04d", staff.getId()))
+                .staffCode(resolveStaffCode(staff))
                 .department(staff.getDepartment() != null ? staff.getDepartment() : "General")
                 .designation(staff.getDesignation() != null ? staff.getDesignation() : "Staff Member")
                 .month(m)
@@ -330,7 +353,7 @@ public class StaffAttendanceService {
 
             return StaffAttendanceReportDTO.StaffAttendanceReportItem.builder()
                     .staffId(staff.getId())
-                    .staffCode(staff.getBiometricId() != null ? staff.getBiometricId() : "STF-" + String.format("%04d", staff.getId()))
+                    .staffCode(resolveStaffCode(staff))
                     .staffName(!fullName.isEmpty() ? fullName : "Staff #" + staff.getId())
                     .department(staff.getDepartment() != null ? staff.getDepartment() : "General")
                     .designation(staff.getDesignation() != null ? staff.getDesignation() : "Staff Member")

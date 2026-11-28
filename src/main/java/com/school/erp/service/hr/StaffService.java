@@ -236,7 +236,12 @@ public class StaffService {
                     response.status(), response.firstName(), response.lastName(),
                     response.department(), response.designation(), response.photoUrl(),
                     response.phone(), response.email(), response.assignedClassAndSection(),
-                    generatedPassword, response.roles()
+                    generatedPassword, response.roles(),
+                    response.staffCode(), response.biometricId(), response.dateOfBirth(), response.gender(),
+                    response.maritalStatus(), response.fatherName(), response.motherName(),
+                    response.emergencyContact(), response.currentAddress(), response.permanentAddress(),
+                    response.qualification(), response.workExperience(), response.contractType(),
+                    response.workShift(), response.location(), response.notes()
             );
         }
         
@@ -293,7 +298,9 @@ public class StaffService {
     }
 
     private void mapRequestToEntity(Staff staff, StaffRequest request, School school) {
-        staff.setUserId(request.userId());
+        if (request.userId() != null) {
+            staff.setUserId(request.userId());
+        }
         staff.setDepartmentId(request.departmentId());
         staff.setDesignationId(request.designationId());
         staff.setJoiningDate(request.joiningDate());
@@ -304,9 +311,27 @@ public class StaffService {
         staff.setLastName(request.lastName());
         staff.setDepartment(request.department());
         staff.setDesignation(request.designation());
-        staff.setPhotoUrl(request.photoUrl());
+        if (request.photoUrl() != null) {
+            staff.setPhotoUrl(request.photoUrl());
+        }
         staff.setPhone(request.phone());
         staff.setEmail(request.email());
+        staff.setStaffCode(request.staffCode());
+        staff.setBiometricId(request.biometricId());
+        staff.setDateOfBirth(request.dateOfBirth());
+        staff.setGender(request.gender());
+        staff.setMaritalStatus(request.maritalStatus());
+        staff.setFatherName(request.fatherName());
+        staff.setMotherName(request.motherName());
+        staff.setEmergencyContact(request.emergencyContact());
+        staff.setCurrentAddress(request.currentAddress());
+        staff.setPermanentAddress(request.permanentAddress());
+        staff.setQualification(request.qualification());
+        staff.setWorkExperience(request.workExperience());
+        staff.setContractType(request.contractType());
+        staff.setWorkShift(request.workShift());
+        staff.setLocation(request.location());
+        staff.setNotes(request.notes());
     }
 
     private StaffResponse toResponse(Staff staff) {
@@ -357,7 +382,23 @@ public class StaffService {
                 email,
                 assignedClassAndSection,
                 null,
-                roles != null ? roles : List.of()
+                roles != null ? roles : List.of(),
+                staff.getStaffCode(),
+                staff.getBiometricId(),
+                staff.getDateOfBirth(),
+                staff.getGender(),
+                staff.getMaritalStatus(),
+                staff.getFatherName(),
+                staff.getMotherName(),
+                staff.getEmergencyContact(),
+                staff.getCurrentAddress(),
+                staff.getPermanentAddress(),
+                staff.getQualification(),
+                staff.getWorkExperience(),
+                staff.getContractType(),
+                staff.getWorkShift(),
+                staff.getLocation(),
+                staff.getNotes()
         );
     }
 }

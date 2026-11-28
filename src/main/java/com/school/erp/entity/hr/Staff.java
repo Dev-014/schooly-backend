@@ -64,6 +64,9 @@ public class Staff {
     @Column(name = "email")
     private String email;
 
+    @Column(name = "staff_code")
+    private String staffCode;
+
     @Column(name = "biometric_id")
     private String biometricId;
 

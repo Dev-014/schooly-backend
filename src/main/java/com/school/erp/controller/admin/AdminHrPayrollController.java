@@ -103,4 +103,14 @@ public class AdminHrPayrollController {
 
         return ResponseEntity.ok(payrollService.updatePayrollStatus(resolveSchoolId(pathSchoolId, paramSchoolId), id, effectiveStatus, effectiveDate));
     }
+
+    @PostMapping("/rollback-batch")
+    @PermissionRequired("staff_hr.payroll.view")
+    public ResponseEntity<List<StaffPayrollDTO>> rollbackBatch(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @RequestBody Map<String, List<Long>> body) {
+        List<Long> payrollIds = body != null ? body.get("payrollIds") : List.of();
+        return ResponseEntity.ok(payrollService.rollbackPayrolls(resolveSchoolId(pathSchoolId, paramSchoolId), payrollIds));
+    }
 }

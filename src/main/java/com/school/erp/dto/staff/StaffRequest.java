@@ -18,7 +18,7 @@ public record StaffRequest(
         @NotNull(message = "joiningDate is required")
         LocalDate joiningDate,
         @NotNull(message = "salary is required")
-        @DecimalMin(value = "0.0", inclusive = false, message = "salary must be greater than zero")
+        @DecimalMin(value = "0.0", inclusive = true, message = "salary must be zero or greater")
         BigDecimal salary,
         @NotBlank(message = "status is required")
         String status,
@@ -29,6 +29,7 @@ public record StaffRequest(
         String photoUrl,
         String phone,
         String email,
+        String staffCode,
         String biometricId,
         LocalDate dateOfBirth,
         String gender,

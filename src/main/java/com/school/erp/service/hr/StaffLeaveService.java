@@ -409,4 +409,51 @@ public class StaffLeaveService {
                 .remainingLeaves(saved.getRemainingLeaves())
                 .build();
     }
+
+    @Transactional
+    public void deleteLeave(Long schoolId, Long leaveId) {
+        StaffLeave leave = staffLeaveRepository.findById(leaveId)
+                .orElseThrow(() -> new RuntimeException("Leave record not found"));
+        if (leave.getSchool() == null || !leave.getSchool().getId().equals(schoolId)) {
+            throw new RuntimeException("Leave record does not belong to this school");
+        }
+        staffLeaveRepository.delete(leave);
+    }
+
+    @Transactional(readOnly = true)
+    public List<StaffLeaveBalanceDTO> getAllSchoolLeaveBalances(Long schoolId) {
+        List<Staff> staffList = staffRepository.findBySchoolId(schoolId);
+        List<StaffLeaveBalanceDTO> allBalances = new java.util.ArrayList<>();
+        for (Staff staff : staffList) {
+            allBalances.addAll(getStaffLeaveBalances(schoolId, staff.getId()));
+        }
+        return allBalances;
+    }
+
+    @Transactional
+    public List<StaffLeaveBalanceDTO> allotLeaveByRole(
+            Long schoolId,
+            String roleName,
+            java.util.Map<Long, BigDecimal> allotments) {
+        List<Staff> staffList = staffRepository.findBySchoolId(schoolId);
+        List<StaffLeaveBalanceDTO> updated = new java.util.ArrayList<>();
+
+        for (Staff staff : staffList) {
+            boolean matchesRole = roleName == null || roleName.isBlank() || "ALL".equalsIgnoreCase(roleName);
+            if (!matchesRole && staff.getDesignation() != null) {
+                matchesRole = staff.getDesignation().equalsIgnoreCase(roleName.trim());
+            }
+            if (!matchesRole) {
+                continue;
+            }
+            for (java.util.Map.Entry<Long, BigDecimal> entry : allotments.entrySet()) {
+                if (entry.getValue() == null) continue;
+                StaffLeaveBalanceUpdateRequest req = new StaffLeaveBalanceUpdateRequest();
+                req.setLeaveTypeId(entry.getKey());
+                req.setTotalLeaves(entry.getValue());
+                updated.add(updateStaffLeaveBalance(schoolId, staff.getId(), req));
+            }
+        }
+        return updated;
+    }
 }

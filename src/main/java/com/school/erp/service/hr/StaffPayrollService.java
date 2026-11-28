@@ -47,38 +47,47 @@ public class StaffPayrollService {
                 .findByStaffIdAndPayrollMonthAndPayrollYear(request.getStaffId(), request.getPayrollMonth(), request.getPayrollYear())
                 .orElse(new StaffPayroll());
 
+        BigDecimal basic = request.getBasicSalary() != null ? request.getBasicSalary() : (staff.getSalary() != null ? staff.getSalary() : BigDecimal.ZERO);
+        BigDecimal earnings = request.getTotalEarnings() != null ? request.getTotalEarnings() : basic;
+        BigDecimal deductions = request.getTotalDeductions() != null ? request.getTotalDeductions() : BigDecimal.ZERO;
+        BigDecimal net = request.getNetPayableSalary() != null ? request.getNetPayableSalary() : earnings.subtract(deductions);
+
         payroll.setSchool(school);
         payroll.setStaff(staff);
         payroll.setPayrollMonth(request.getPayrollMonth());
         payroll.setPayrollYear(request.getPayrollYear());
-        payroll.setBasicSalary(request.getBasicSalary());
-        payroll.setTotalEarnings(request.getTotalEarnings());
-        payroll.setTotalDeductions(request.getTotalDeductions());
-        payroll.setNetPayableSalary(request.getNetPayableSalary());
+        payroll.setBasicSalary(basic);
+        payroll.setTotalEarnings(earnings);
+        payroll.setTotalDeductions(deductions);
+        payroll.setNetPayableSalary(net);
         payroll.setStatus("PENDING");
 
         StaffPayroll saved = staffPayrollRepository.save(payroll);
 
         if (notificationService != null) {
-            notificationService.notifyStaffMember(
-                    schoolId,
-                    staff,
-                    NotificationType.PAYROLL_GENERATED,
-                    NotificationPriority.MEDIUM,
-                    "Payslip Generated (" + saved.getPayrollMonth() + " " + saved.getPayrollYear() + ")",
-                    "Your payroll for " + saved.getPayrollMonth() + " " + saved.getPayrollYear()
-                            + " (Net Payable: " + saved.getNetPayableSalary() + ") has been generated.",
-                    "/hr/payroll",
-                    "View Payslip",
-                    "STAFF_PAYROLL",
-                    String.valueOf(saved.getId()),
-                    Map.of(
-                            "payrollId", saved.getId(),
-                            "payrollMonth", saved.getPayrollMonth(),
-                            "payrollYear", saved.getPayrollYear(),
-                            "netPayableSalary", saved.getNetPayableSalary()
-                    )
-            );
+            try {
+                notificationService.notifyStaffMember(
+                        schoolId,
+                        staff,
+                        NotificationType.PAYROLL_GENERATED,
+                        NotificationPriority.MEDIUM,
+                        "Payslip Generated (" + saved.getPayrollMonth() + " " + saved.getPayrollYear() + ")",
+                        "Your payroll for " + saved.getPayrollMonth() + " " + saved.getPayrollYear()
+                                + " (Net Payable: " + saved.getNetPayableSalary() + ") has been generated.",
+                        "/hr/payroll",
+                        "View Payslip",
+                        "STAFF_PAYROLL",
+                        String.valueOf(saved.getId()),
+                        Map.of(
+                                "payrollId", saved.getId(),
+                                "payrollMonth", saved.getPayrollMonth(),
+                                "payrollYear", saved.getPayrollYear(),
+                                "netPayableSalary", saved.getNetPayableSalary()
+                        )
+                );
+            } catch (Exception ignored) {
+                // Notification failure should not fail payroll generation
+            }
         }
 
         return mapToDTO(saved);
@@ -367,6 +376,33 @@ public class StaffPayrollService {
                 .stream()
                 .map(this::mapToDTO)
                 .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public void deleteAdvance(Long schoolId, Long advanceId) {
+        StaffAdvance advance = staffAdvanceRepository.findById(advanceId)
+                .filter(a -> a.getSchool().getId().equals(schoolId))
+                .orElseThrow(() -> new RuntimeException("Advance record not found"));
+        staffAdvanceRepository.delete(advance);
+    }
+
+    @Transactional
+    public List<StaffPayrollDTO> rollbackPayrolls(Long schoolId, List<Long> payrollIds) {
+        List<StaffPayrollDTO> rolledBack = new java.util.ArrayList<>();
+        if (payrollIds == null || payrollIds.isEmpty()) {
+            return rolledBack;
+        }
+        for (Long id : payrollIds) {
+            StaffPayroll payroll = staffPayrollRepository.findById(id)
+                    .filter(p -> p.getSchool().getId().equals(schoolId))
+                    .orElse(null);
+            if (payroll != null) {
+                payroll.setStatus("ROLLED_BACK");
+                payroll.setPaymentDate(null);
+                rolledBack.add(mapToDTO(staffPayrollRepository.save(payroll)));
+            }
+        }
+        return rolledBack;
     }
 
     private StaffPayrollDTO mapToDTO(StaffPayroll payroll) {
