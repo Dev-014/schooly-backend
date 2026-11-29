@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 
 @Component
 public class JwtUtil {
@@ -132,6 +133,7 @@ public class JwtUtil {
             )));
 
             Map<String, Object> payloadClaims = new LinkedHashMap<>(claims);
+            payloadClaims.put("jti", UUID.randomUUID().toString());
             payloadClaims.put("iat", now.getEpochSecond());
             payloadClaims.put("exp", now.plusMillis(expirationMs).getEpochSecond());
             String payload = URL_ENCODER.encodeToString(objectMapper.writeValueAsBytes(payloadClaims));

@@ -6,6 +6,7 @@ import com.school.erp.entity.homework.HomeworkAssignment;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -15,7 +16,7 @@ import java.util.List;
 import java.util.Optional;
 
 @Repository
-public interface HomeworkAssignmentRepository extends JpaRepository<HomeworkAssignment, Long> {
+public interface HomeworkAssignmentRepository extends JpaRepository<HomeworkAssignment, Long>, JpaSpecificationExecutor<HomeworkAssignment> {
 
     Optional<HomeworkAssignment> findByIdAndSchoolId(Long id, Long schoolId);
 
@@ -29,8 +30,9 @@ public interface HomeworkAssignmentRepository extends JpaRepository<HomeworkAssi
           AND (:status IS NULL OR ha.status = :status)
           AND (:startDate IS NULL OR ha.assignedDate >= :startDate)
           AND (:endDate IS NULL OR ha.dueDate <= :endDate)
-          AND (:search IS NULL OR LOWER(ha.title) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%'))
-               OR LOWER(ha.subject.name) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')))
+          AND (:search IS NULL OR :search = ''
+               OR LOWER(ha.title) LIKE LOWER(CONCAT('%', :search, '%'))
+               OR LOWER(ha.subject.name) LIKE LOWER(CONCAT('%', :search, '%')))
         ORDER BY ha.assignedDate DESC, ha.id DESC
     """)
     Page<HomeworkAssignment> filterAssignments(

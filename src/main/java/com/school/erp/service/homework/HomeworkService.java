@@ -22,12 +22,16 @@ import com.school.erp.repository.student.StudentRepository;
 import com.school.erp.repository.superadmin.SchoolRepository;
 import com.school.erp.security.AuthContextService;
 import com.school.erp.service.notification.NotificationService;
+import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -72,10 +76,51 @@ public class HomeworkService {
             Pageable pageable) {
 
         Long schoolId = authContextService.resolveSchoolId(rawSchoolId);
-        String cleanSearch = (search != null && !search.trim().isEmpty()) ? search.trim() : null;
+        String cleanSearch = (search != null) ? search.trim() : "";
 
-        Page<HomeworkAssignment> page = assignmentRepository.filterAssignments(
-                schoolId, assignmentType, classId, sectionId, subjectId, status, startDate, endDate, cleanSearch, pageable);
+        Specification<HomeworkAssignment> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.equal(root.get("school").get("id"), schoolId));
+            if (assignmentType != null) {
+                predicates.add(cb.equal(root.get("assignmentType"), assignmentType));
+            }
+            if (classId != null) {
+                predicates.add(cb.equal(root.get("schoolClass").get("id"), classId));
+            }
+            if (sectionId != null) {
+                predicates.add(cb.equal(root.get("section").get("id"), sectionId));
+            }
+            if (subjectId != null) {
+                predicates.add(cb.equal(root.get("subject").get("id"), subjectId));
+            }
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            if (startDate != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("assignedDate"), startDate));
+            }
+            if (endDate != null) {
+                predicates.add(cb.lessThanOrEqualTo(root.get("dueDate"), endDate));
+            }
+            if (!cleanSearch.isEmpty()) {
+                String pattern = "%" + cleanSearch.toLowerCase() + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("title")), pattern),
+                        cb.like(cb.lower(root.get("subject").get("name")), pattern)
+                ));
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        Pageable sortedPageable = pageable.getSort().isSorted()
+                ? pageable
+                : PageRequest.of(
+                        pageable.getPageNumber(),
+                        pageable.getPageSize(),
+                        Sort.by(Sort.Direction.DESC, "assignedDate", "id")
+                );
+
+        Page<HomeworkAssignment> page = assignmentRepository.findAll(spec, sortedPageable);
 
         List<HomeworkAssignmentResponse> dtoList = page.getContent().stream()
                 .map(this::toAssignmentResponse)

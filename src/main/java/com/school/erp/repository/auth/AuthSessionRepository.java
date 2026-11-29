@@ -7,9 +7,17 @@ import java.util.Optional;
 
 public interface AuthSessionRepository extends JpaRepository<AuthSession, Long> {
 
-    Optional<AuthSession> findByAccessToken(String accessToken);
+    Optional<AuthSession> findFirstByAccessTokenOrderByIdDesc(String accessToken);
 
-    Optional<AuthSession> findByRefreshToken(String refreshToken);
+    Optional<AuthSession> findFirstByRefreshTokenOrderByIdDesc(String refreshToken);
+
+    default Optional<AuthSession> findByAccessToken(String accessToken) {
+        return findFirstByAccessTokenOrderByIdDesc(accessToken);
+    }
+
+    default Optional<AuthSession> findByRefreshToken(String refreshToken) {
+        return findFirstByRefreshTokenOrderByIdDesc(refreshToken);
+    }
 
     void deleteByAccessToken(String accessToken);
 }

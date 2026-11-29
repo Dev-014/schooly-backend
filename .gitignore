@@ -91,3 +91,4 @@ cookies.txt
 *.dump
 scripts/scratch/
 uploads/
+graphify-out/
