@@ -35,6 +35,9 @@ class StaffAttendanceServiceTest {
     @Mock
     private StaffRepository staffRepository;
 
+    @Mock
+    private com.school.erp.repository.hr.StaffLeaveRepository staffLeaveRepository;
+
     @InjectMocks
     private StaffAttendanceService staffAttendanceService;
 

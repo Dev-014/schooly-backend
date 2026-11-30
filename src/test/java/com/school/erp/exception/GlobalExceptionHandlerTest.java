@@ -77,7 +77,8 @@ class GlobalExceptionHandlerTest {
 
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
         assertNotNull(response.getBody());
-        assertEquals("Something failed", response.getBody().message());
+        // Internal exception details must never leak to clients
+        assertEquals("An unexpected server error occurred. Please try again later.", response.getBody().message());
     }
 
     @Test
