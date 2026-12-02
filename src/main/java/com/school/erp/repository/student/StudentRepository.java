@@ -73,6 +73,7 @@ public interface StudentRepository extends JpaRepository<Student, Long> {
 
     @EntityGraph(attributePaths = {"school", "schoolClass", "category", "house", "family"})
     List<Student> findByUserId(Long userId);
+    List<Student> findByGuardianPhone(String guardianPhone);
 
     @EntityGraph(attributePaths = {"school", "schoolClass", "category", "house", "family"})
     Optional<Student> findByIdAndSchoolId(Long id, Long schoolId);

@@ -40,6 +40,8 @@ public class RoleManagementService {
             RoleDto dto = new RoleDto();
             dto.setId(role.getId());
             dto.setName(role.getName());
+            dto.setArchetype(role.getArchetype());
+            dto.setActive(role.isActive());
             dto.setDescription(role.getDescription());
             dto.setSystemRole(role.isSystemRole());
             
@@ -58,6 +60,8 @@ public class RoleManagementService {
             RoleDto dto = new RoleDto();
             dto.setId(role.getId());
             dto.setName(role.getName());
+            dto.setArchetype(role.getArchetype());
+            dto.setActive(role.isActive());
             dto.setDescription(role.getDescription());
             dto.setSystemRole(true);
             dto.setUserCount(0); // System role user count could be globally aggregated if needed, but 0 is fine for now
@@ -235,6 +239,8 @@ public class RoleManagementService {
         RoleDto dto = new RoleDto();
         dto.setId(role.getId());
         dto.setName(role.getName());
+        dto.setArchetype(role.getArchetype());
+        dto.setActive(role.isActive());
         dto.setDescription(role.getDescription());
         dto.setSystemRole(false);
         dto.setUserCount(0);
@@ -256,6 +262,8 @@ public class RoleManagementService {
         RoleDto dto = new RoleDto();
         dto.setId(role.getId());
         dto.setName(role.getName());
+        dto.setArchetype(role.getArchetype());
+        dto.setActive(role.isActive());
         dto.setDescription(role.getDescription());
         dto.setSystemRole(true);
         dto.setUserCount(0);

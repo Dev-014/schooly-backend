@@ -16,9 +16,20 @@ import java.util.List;
 public class StaffController {
 
     private final StaffService staffService;
+    private final com.school.erp.service.hr.StaffAccountActivationService activationService;
 
-    public StaffController(StaffService staffService) {
+    public StaffController(StaffService staffService, com.school.erp.service.hr.StaffAccountActivationService activationService) {
         this.staffService = staffService;
+        this.activationService = activationService;
+    }
+
+    public record ActivationRequest(@jakarta.validation.constraints.NotBlank String roleId, boolean linkExistingAccount, String phone) {}
+
+    @PostMapping("/{id}/activate-account")
+    public ResponseEntity<ApiResponse<com.school.erp.service.hr.StaffAccountActivationService.Activation>> activateAccount(
+            @PathVariable Long id, @RequestParam Long schoolId, @Valid @RequestBody ActivationRequest request) {
+        return ResponseEntity.ok(ApiResponse.success(activationService.activate(schoolId, id, request.roleId(), request.linkExistingAccount(), request.phone()),
+                "Staff account activated"));
     }
 
     @GetMapping

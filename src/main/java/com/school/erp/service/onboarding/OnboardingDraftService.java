@@ -5,14 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.school.erp.dto.onboarding.OnboardingDraftDTO;
 import com.school.erp.dto.onboarding.OnboardingInitRequest;
 import com.school.erp.dto.onboarding.OnboardingStepRequest;
-import com.school.erp.entity.onboarding.DataImportError;
-import com.school.erp.entity.onboarding.DataImportJob;
 import com.school.erp.entity.onboarding.OnboardingDraft;
 import com.school.erp.entity.superadmin.School;
 import com.school.erp.exception.BadRequestException;
 import com.school.erp.exception.ResourceNotFoundException;
-import com.school.erp.repository.onboarding.DataImportErrorRepository;
-import com.school.erp.repository.onboarding.DataImportJobRepository;
 import com.school.erp.repository.onboarding.OnboardingDraftRepository;
 import com.school.erp.repository.superadmin.SchoolRepository;
 import jakarta.persistence.EntityManager;
@@ -46,8 +42,6 @@ public class OnboardingDraftService {
 
     private final OnboardingDraftRepository draftRepository;
     private final SchoolRepository schoolRepository;
-    private final DataImportJobRepository jobRepository;
-    private final DataImportErrorRepository errorRepository;
     private final ObjectMapper objectMapper;
     private final EntityManager entityManager;
     private final UserRepository userRepository;
@@ -62,8 +56,6 @@ public class OnboardingDraftService {
 
     public OnboardingDraftService(OnboardingDraftRepository draftRepository,
                                   SchoolRepository schoolRepository,
-                                  DataImportJobRepository jobRepository,
-                                  DataImportErrorRepository errorRepository,
                                   ObjectMapper objectMapper,
                                   EntityManager entityManager,
                                   UserRepository userRepository,
@@ -76,8 +68,6 @@ public class OnboardingDraftService {
                                   RoleSyncService roleSyncService) {
         this.draftRepository = draftRepository;
         this.schoolRepository = schoolRepository;
-        this.jobRepository = jobRepository;
-        this.errorRepository = errorRepository;
         this.objectMapper = objectMapper;
         this.entityManager = entityManager;
         this.userRepository = userRepository;
@@ -181,18 +171,7 @@ public class OnboardingDraftService {
         OnboardingDraft draft = draftRepository.findById(schoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Onboarding draft not found with ID: " + schoolId));
 
-        // Strict Validation Gate: Check for unresolved import errors or failed records
-        List<DataImportJob> jobs = jobRepository.findBySchoolIdOrderByCreatedAtDesc(schoolId);
-        for (DataImportJob job : jobs) {
-            if (job.getFailedRecords() != null && job.getFailedRecords() > 0) {
-                throw new BadRequestException("Cannot activate school: Mandatory data import job '" + job.getCategory() + "' has unresolved validation errors (" + job.getFailedRecords() + " failed records). Please resolve all errors in Step 7 before Go-Live.");
-            }
-            List<DataImportError> unresolvedErrors = errorRepository.findByJobIdAndResolvedFalseOrderByErrorIdAsc(job.getJobId());
-            if (!unresolvedErrors.isEmpty()) {
-                throw new BadRequestException("Cannot activate school: Mandatory data import job '" + job.getCategory() + "' has " + unresolvedErrors.size() + " unresolved audit errors. Please resolve them before Go-Live.");
-            }
-        }
-
+        // The Import Center opens after activation. Archived prototype jobs do not gate provisioning.
         draft.setStatus("ACTIVE");
         draft = draftRepository.save(draft);
 

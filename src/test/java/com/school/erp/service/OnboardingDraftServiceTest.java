@@ -2,13 +2,8 @@ package com.school.erp.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.school.erp.dto.onboarding.OnboardingDraftDTO;
-import com.school.erp.entity.onboarding.DataImportError;
-import com.school.erp.entity.onboarding.DataImportJob;
 import com.school.erp.entity.onboarding.OnboardingDraft;
 import com.school.erp.entity.superadmin.School;
-import com.school.erp.exception.BadRequestException;
-import com.school.erp.repository.onboarding.DataImportErrorRepository;
-import com.school.erp.repository.onboarding.DataImportJobRepository;
 import com.school.erp.repository.onboarding.OnboardingDraftRepository;
 import com.school.erp.repository.superadmin.SchoolRepository;
 import com.school.erp.repository.auth.UserRepository;
@@ -42,8 +37,6 @@ class OnboardingDraftServiceTest {
 
     @Mock private OnboardingDraftRepository draftRepository;
     @Mock private SchoolRepository schoolRepository;
-    @Mock private DataImportJobRepository jobRepository;
-    @Mock private DataImportErrorRepository errorRepository;
     @Mock private EntityManager entityManager;
     @Mock private UserRepository userRepository;
     @Mock private UserSchoolRoleRepository userSchoolRoleRepository;
@@ -63,8 +56,6 @@ class OnboardingDraftServiceTest {
         draftService = new OnboardingDraftService(
                 draftRepository, 
                 schoolRepository, 
-                jobRepository, 
-                errorRepository, 
                 objectMapper, 
                 entityManager, 
                 userRepository, 
@@ -79,7 +70,7 @@ class OnboardingDraftServiceTest {
     }
 
     @Test
-    void activateSchool_whenNoImportErrors_shouldActivateAndStorePlanMetadata() throws Exception {
+    void activateSchool_withoutPreActivationImports_shouldProvisionSchoolAndSavePlanMetadata() throws Exception {
         OnboardingDraft draft = new OnboardingDraft();
         draft.setSchoolId(101L);
         draft.setStatus("DRAFT");
@@ -95,7 +86,6 @@ class OnboardingDraftServiceTest {
 
         when(draftRepository.findById(101L)).thenReturn(Optional.of(draft));
         when(draftRepository.save(any(OnboardingDraft.class))).thenAnswer(i -> i.getArgument(0));
-        when(jobRepository.findBySchoolIdOrderByCreatedAtDesc(101L)).thenReturn(Collections.emptyList());
         when(schoolRepository.findById(101L)).thenReturn(Optional.empty());
         when(schoolRepository.findByCode("GA-101")).thenReturn(Optional.empty());
         when(schoolRepository.save(any(School.class))).thenAnswer(i -> i.getArgument(0));
@@ -115,47 +105,6 @@ class OnboardingDraftServiceTest {
                 "ACTIVE".equals(school.getStatus()) &&
                 "PRO".equals(school.getMetadata().get("subscriptionPlan"))
         ));
-    }
-
-    @Test
-    void activateSchool_whenFailedRecordsExist_shouldThrowBadRequestException() {
-        OnboardingDraft draft = new OnboardingDraft();
-        draft.setSchoolId(102L);
-        when(draftRepository.findById(102L)).thenReturn(Optional.of(draft));
-
-        DataImportJob job = new DataImportJob();
-        job.setJobId(55L);
-        job.setCategory("students");
-        job.setFailedRecords(3);
-        when(jobRepository.findBySchoolIdOrderByCreatedAtDesc(102L)).thenReturn(List.of(job));
-
-        BadRequestException ex = assertThrows(BadRequestException.class, () -> draftService.activateSchool(102L));
-        assertTrue(ex.getMessage().contains("Mandatory data import job 'students' has unresolved validation errors (3 failed records)"));
-        verify(draftRepository, never()).save(any());
-        verify(schoolRepository, never()).save(any());
-    }
-
-    @Test
-    void activateSchool_whenUnresolvedAuditErrorsExist_shouldThrowBadRequestException() {
-        OnboardingDraft draft = new OnboardingDraft();
-        draft.setSchoolId(103L);
-        when(draftRepository.findById(103L)).thenReturn(Optional.of(draft));
-
-        DataImportJob job = new DataImportJob();
-        job.setJobId(56L);
-        job.setCategory("teachers");
-        job.setFailedRecords(0);
-        when(jobRepository.findBySchoolIdOrderByCreatedAtDesc(103L)).thenReturn(List.of(job));
-
-        DataImportError error = new DataImportError();
-        error.setErrorId(99L);
-        error.setResolved(false);
-        when(errorRepository.findByJobIdAndResolvedFalseOrderByErrorIdAsc(56L)).thenReturn(List.of(error));
-
-        BadRequestException ex = assertThrows(BadRequestException.class, () -> draftService.activateSchool(103L));
-        assertTrue(ex.getMessage().contains("Mandatory data import job 'teachers' has 1 unresolved audit errors"));
-        verify(draftRepository, never()).save(any());
-        verify(schoolRepository, never()).save(any());
     }
 
     @Test
@@ -204,7 +153,6 @@ class OnboardingDraftServiceTest {
 
         when(draftRepository.findById(205L)).thenReturn(Optional.of(draft));
         when(draftRepository.save(any(OnboardingDraft.class))).thenAnswer(i -> i.getArgument(0));
-        when(jobRepository.findBySchoolIdOrderByCreatedAtDesc(205L)).thenReturn(Collections.emptyList());
         when(schoolRepository.findById(205L)).thenReturn(Optional.empty());
         when(schoolRepository.findByCode("APS-205")).thenReturn(Optional.empty());
         when(schoolRepository.save(any(School.class))).thenAnswer(i -> {
@@ -288,7 +236,6 @@ class OnboardingDraftServiceTest {
 
         when(draftRepository.findById(306L)).thenReturn(Optional.of(draft));
         when(draftRepository.save(any(OnboardingDraft.class))).thenAnswer(i -> i.getArgument(0));
-        when(jobRepository.findBySchoolIdOrderByCreatedAtDesc(306L)).thenReturn(Collections.emptyList());
         when(schoolRepository.findById(306L)).thenReturn(Optional.empty());
         when(schoolRepository.findByCode("HGS")).thenReturn(Optional.empty());
         when(schoolRepository.save(any(School.class))).thenAnswer(i -> {
@@ -351,7 +298,6 @@ class OnboardingDraftServiceTest {
 
         when(draftRepository.findById(408L)).thenReturn(Optional.of(draft));
         when(draftRepository.save(any(OnboardingDraft.class))).thenAnswer(i -> i.getArgument(0));
-        when(jobRepository.findBySchoolIdOrderByCreatedAtDesc(408L)).thenReturn(Collections.emptyList());
         when(schoolRepository.findById(408L)).thenReturn(Optional.empty());
         when(schoolRepository.findByCode("MVPS")).thenReturn(Optional.empty());
         when(schoolRepository.save(any(School.class))).thenAnswer(i -> {

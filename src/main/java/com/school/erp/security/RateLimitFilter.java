@@ -19,8 +19,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * In-memory fixed-window rate limiter filter applied inside the Spring Security chain
- * (after CorsFilter) so 429 Too Many Requests responses always carry proper CORS headers
+ * In-memory fixed-window rate limiter filter applied inside the Spring Security
+ * chain
+ * (after CorsFilter) so 429 Too Many Requests responses always carry proper
+ * CORS headers
  * and a standard ApiResponse JSON body.
  */
 @Component
@@ -39,8 +41,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     public RateLimitFilter(
             @Value("${app.rate-limit.enabled:true}") boolean enabled,
             @Value("${app.rate-limit.auth-requests-per-minute:20}") int authRequestsPerMinute,
-            @Value("${app.rate-limit.api-requests-per-minute:120}") int apiRequestsPerMinute
-    ) {
+            @Value("${app.rate-limit.api-requests-per-minute:120}") int apiRequestsPerMinute) {
         this.enabled = enabled;
         this.authRequestsPerMinute = Math.max(1, authRequestsPerMinute);
         this.apiRequestsPerMinute = Math.max(1, apiRequestsPerMinute);
@@ -64,8 +65,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     protected void doFilterInternal(
             HttpServletRequest request,
             HttpServletResponse response,
-            FilterChain filterChain
-    ) throws ServletException, IOException {
+            FilterChain filterChain) throws ServletException, IOException {
         String uri = request.getRequestURI();
         boolean isAuthRoute = isAuthEndpoint(uri);
         int limit = isAuthRoute ? authRequestsPerMinute : apiRequestsPerMinute;
@@ -106,8 +106,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             String message = String.format(
                     "Too many requests. Please wait %d second%s and try again.",
                     retryAfterSeconds,
-                    retryAfterSeconds == 1 ? "" : "s"
-            );
+                    retryAfterSeconds == 1 ? "" : "s");
             objectMapper.writeValue(response.getWriter(), ApiResponse.error(message));
             return;
         }

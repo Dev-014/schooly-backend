@@ -12,6 +12,10 @@ public interface StaffRepository extends JpaRepository<Staff, Long> {
 
     Optional<Staff> findByIdAndSchoolId(Long id, Long schoolId);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT s FROM Staff s WHERE s.id = :id AND s.school.id = :schoolId")
+    Optional<Staff> findForActivation(Long id, Long schoolId);
+
     Optional<Staff> findBySchoolIdAndUserId(Long schoolId, Long userId);
 
     Optional<Staff> findByUserId(Long userId);

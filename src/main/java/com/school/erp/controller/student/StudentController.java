@@ -1,9 +1,12 @@
 package com.school.erp.controller.student;
 
 import com.school.erp.api.ApiResponse;
+import com.school.erp.api.PaginationMeta;
 import com.school.erp.dto.student.*;
 import com.school.erp.service.student.StudentService;
 import jakarta.validation.Valid;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -26,12 +29,33 @@ public class StudentController {
             @RequestParam(required = false) Long schoolId,
             @RequestParam(required = false) Long classId,
             @RequestParam(required = false) Long sectionId,
+            @RequestParam(required = false) String search,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(Math.max(1, size), 100);
+        Page<StudentResponse> result = studentService.getAllStudents(
+                schoolId, classId, sectionId, search, PageRequest.of(safePage, safeSize));
+        return ResponseEntity.ok(ApiResponse.success(
+                result.getContent(),
+                "Students fetched successfully",
+                new PaginationMeta(result.getNumber(), result.getSize(), result.getTotalElements())
+        ));
+    }
+
+    @GetMapping(value = "/export", produces = "text/csv")
+    public ResponseEntity<byte[]> exportStudentsCsv(
+            @RequestParam(required = false) Long schoolId,
+            @RequestParam(required = false) Long classId,
+            @RequestParam(required = false) Long sectionId,
             @RequestParam(required = false) String search
     ) {
-        return ResponseEntity.ok(ApiResponse.success(
-                studentService.getAllStudents(schoolId, classId, sectionId, search),
-                "Students fetched successfully"
-        ));
+        String csv = studentService.exportStudentsCsv(schoolId, classId, sectionId, search);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"students_export.csv\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(csv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     @GetMapping("/stats")

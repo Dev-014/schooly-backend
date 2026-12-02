@@ -49,10 +49,9 @@ public class SecurityConfig {
             .csrf(csrf -> csrf.disable())
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
-                // Public endpoints (e.g., auth, health, onboarding, import, students, staff, swagger, catalog)
+                // Public endpoints (e.g., auth, health, onboarding, students, staff, swagger, catalog)
                 .requestMatchers(
                     "/auth/**", "/api/v1/auth/**", "/onboarding/**", "/api/v1/onboarding/**",
-                    "/import/**", "/api/v1/import/**",
                     "/api/online-admissions/**",
                     "/api/v1/cms/**", "/api/cms/**",
                     "/api/v1/files/mock-s3-upload", "/api/v1/files/mock-s3-upload/**",
@@ -60,7 +59,7 @@ public class SecurityConfig {
                     "/health",
                     "/v3/api-docs", "/v3/api-docs/**",
                     "/swagger-ui", "/swagger-ui/**", "/swagger-ui.html",
-                    "/api/auth/**", "/api/onboarding/**", "/api/import/**",
+                    "/api/auth/**", "/api/onboarding/**",
                     "/webjars/**", "/error", "/"
                 ).permitAll()
                 // Secure by default: any new endpoint requires an authenticated JWT principal

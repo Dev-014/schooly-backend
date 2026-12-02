@@ -138,4 +138,18 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.data.schoolId").value(10))
                 .andExpect(jsonPath("$.data.accessToken").value("access-token"));
     }
+    @Test
+    void selectSchool_passesSelectedRole() throws Exception {
+        when(authService.selectSchool(eq(1L), eq(10L), eq("ADMIN"), isNull()))
+                .thenReturn(new AuthTokenResponse(1L, 10L, null, "School User", "ADMIN", "access-token",
+                        "refresh-token", List.of(), List.of(), null));
+        mockMvc.perform(post("/auth/select-school")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"userId": 1, "schoolId": 10, "role": "ADMIN"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.role").value("ADMIN"));
+    }
+
 }

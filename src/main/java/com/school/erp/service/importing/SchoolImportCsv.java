@@ -18,11 +18,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 final class SchoolImportCsv {
     private static final int MAX_BYTES = 5 * 1024 * 1024;
     private static final int MAX_ROWS = 5_000;
     private static final int MAX_CELL_LENGTH = 255;
+    private static final Set<String> TEXT_COLUMNS = Set.of("first_name", "last_name", "guardian_name", "relationship", "address", "permanent_address");
+    private static final Set<String> IDENTIFIER_COLUMNS = Set.of("admission_no", "staff_code",
+            "source_guardian_id", "student_admission_no", "roll_number");
+    private static final Pattern SCIENTIFIC_NOTATION = Pattern.compile("[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)[eE][+-]?[0-9]+");
 
     record Parsed(String digest, List<Map<String, String>> rows) {}
 
@@ -51,22 +57,29 @@ final class SchoolImportCsv {
                     throw new BadRequestException("CSV headers must match the selected template.");
                 }
                 for (var record : parser) {
-                    if (rows.size() >= MAX_ROWS) {
-                        throw new BadRequestException("CSV files are limited to 5,000 rows.");
-                    }
                     if (!record.isConsistent()) {
                         throw new BadRequestException("CSV data row " + record.getRecordNumber() + " has the wrong number of fields.");
                     }
                     Map<String, String> row = new LinkedHashMap<>();
                     for (String header : headers) {
-                        String value = record.get(header).strip();
-                        if (value.length() > MAX_CELL_LENGTH || value.chars().anyMatch(Character::isISOControl)) {
+                        String raw = record.get(header);
+                        boolean multiline = TEXT_COLUMNS.contains(header);
+                        if (raw.length() > MAX_CELL_LENGTH || raw.chars().anyMatch(character ->
+                                Character.isISOControl(character) && !(multiline && (character == '\r' || character == '\n')))) {
                             throw new BadRequestException("CSV data row " + record.getRecordNumber()
                                     + ", field " + header + " exceeds the field length or contains unsupported characters.");
+                        }
+                        String value = raw.replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ').strip();
+                        if (IDENTIFIER_COLUMNS.contains(header) && SCIENTIFIC_NOTATION.matcher(value).matches()) {
+                            throw new BadRequestException("CSV data row " + record.getRecordNumber()
+                                    + ", field " + header + " uses scientific notation. Export identifiers as text.");
                         }
                         row.put(header, value);
                     }
                     if (row.values().stream().anyMatch(value -> !value.isEmpty())) {
+                        if (rows.size() >= MAX_ROWS) {
+                            throw new BadRequestException("CSV files are limited to 5,000 rows.");
+                        }
                         row.put("_row", Long.toString(record.getRecordNumber()));
                         rows.add(row);
                     }

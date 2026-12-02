@@ -228,6 +228,10 @@ public class AcademicService {
         entitlementService.enforceModuleAccess(effectiveSchoolId, "ACADEMICS");
         entitlementService.enforceSchoolActive(effectiveSchoolId);
 
+        if (request.name() != null && subjectRepository
+                .findBySchoolIdAndNameIgnoreCase(effectiveSchoolId, request.name().strip()).isPresent()) {
+            throw new com.school.erp.exception.ConflictException("A subject with this name already exists in this school.");
+        }
         School school = getSchool(effectiveSchoolId);
         Subject sub = new Subject();
         sub.setSchool(school);

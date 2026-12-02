@@ -6,6 +6,7 @@ public record SelectSchoolRequest(
         @NotNull(message = "userId is required")
         Long userId,
         @NotNull(message = "schoolId is required")
-        Long schoolId
+        Long schoolId,
+        String role
 ) {
 }

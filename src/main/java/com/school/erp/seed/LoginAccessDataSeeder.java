@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Random;
 
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "app.sample-data.enabled", havingValue = "true")
 @RequiredArgsConstructor
 @Profile("!test") // Don't run in tests
 public class LoginAccessDataSeeder implements CommandLineRunner {

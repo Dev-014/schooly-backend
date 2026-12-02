@@ -85,6 +85,56 @@ public class StudentService {
         this.roleSyncService = roleSyncService;
     }
 
+    public org.springframework.data.domain.Page<StudentResponse> getAllStudents(
+            Long schoolId, Long classId, Long sectionId, String search, org.springframework.data.domain.Pageable pageable) {
+        List<StudentResponse> all = getAllStudents(schoolId, classId, sectionId, search);
+        int start = (int) pageable.getOffset();
+        if (start >= all.size()) {
+            return new org.springframework.data.domain.PageImpl<>(List.of(), pageable, all.size());
+        }
+        int end = Math.min(start + pageable.getPageSize(), all.size());
+        return new org.springframework.data.domain.PageImpl<>(all.subList(start, end), pageable, all.size());
+    }
+
+    public String exportStudentsCsv(Long schoolId, Long classId, Long sectionId, String search) {
+        List<StudentResponse> students = getAllStudents(schoolId, classId, sectionId, search);
+        StringBuilder sb = new StringBuilder();
+        sb.append("admission_no,first_name,last_name,date_of_birth,gender,admission_date,class_name,section_name,")
+          .append("guardian_name,guardian_relation,guardian_phone,guardian_email,guardian_occupation,")
+          .append("roll_number,blood_group,religion,nationality,previous_school,address,permanent_address\n");
+        for (StudentResponse s : students) {
+            sb.append(csvCell(s.admissionNo())).append(',')
+              .append(csvCell(s.firstName())).append(',')
+              .append(csvCell(s.lastName())).append(',')
+              .append(csvCell(s.dateOfBirth() != null ? s.dateOfBirth().toString() : "")).append(',')
+              .append(csvCell(s.gender())).append(',')
+              .append(csvCell(s.admissionDate() != null ? s.admissionDate().toString() : "")).append(',')
+              .append(csvCell(s.className())).append(',')
+              .append(csvCell(s.sectionName())).append(',')
+              .append(csvCell(s.guardianName())).append(',')
+              .append(csvCell(s.guardianRelation())).append(',')
+              .append(csvCell(s.guardianPhone())).append(',')
+              .append(csvCell(s.guardianEmail())).append(',')
+              .append(csvCell(s.guardianOccupation())).append(',')
+              .append(csvCell(s.rollNumber())).append(',')
+              .append(csvCell(s.bloodGroup())).append(',')
+              .append(csvCell(s.religion())).append(',')
+              .append(csvCell(s.nationality())).append(',')
+              .append(csvCell(s.previousSchool())).append(',')
+              .append(csvCell(s.address())).append(',')
+              .append(csvCell("")).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static String csvCell(String value) {
+        if (value == null) return "";
+        if (value.contains(",") || value.contains("\"") || value.contains("\n") || value.contains("\r")) {
+            return "\"" + value.replace("\"", "\"\"") + "\"";
+        }
+        return value;
+    }
+
     public List<StudentResponse> getAllStudents(Long schoolId, Long classId, Long sectionId, String search) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
         entitlementService.enforceModuleAccess(effectiveSchoolId, "STUDENT_INFO");
