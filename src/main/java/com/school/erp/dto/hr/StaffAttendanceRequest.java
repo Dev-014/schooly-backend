@@ -19,4 +19,9 @@ public class StaffAttendanceRequest {
     private LocalTime checkInTime;
     private LocalTime checkOutTime;
     private String notes;
+    private Double latitude;
+    private Double longitude;
+    private String markedVia;
+    private String locationAddress;
+    private String correctionReason;
 }

@@ -27,6 +27,7 @@ public class StaffLeaveRequest {
     private java.util.UUID attachmentFileId;
     private String attachmentFileName;
     private String attachmentUrl;
+    private String dayType;
 
     @JsonProperty("fromDate")
     public void setFromDate(LocalDate fromDate) {

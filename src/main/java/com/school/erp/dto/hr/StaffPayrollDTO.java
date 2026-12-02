@@ -18,4 +18,20 @@ public class StaffPayrollDTO {
     private BigDecimal netPayableSalary;
     private String status;
     private LocalDate paymentDate;
+    private Integer workingDays;
+    private BigDecimal payableDays;
+    private BigDecimal absentDays;
+    private BigDecimal unpaidLeaveDays;
+    private BigDecimal leaveDeduction;
+    private BigDecimal advanceDeduction;
+    private BigDecimal hra;
+    private BigDecimal da;
+    private BigDecimal ta;
+    private BigDecimal specialAllowance;
+    private BigDecimal pf;
+    private BigDecimal tds;
+    private BigDecimal esic;
+    private BigDecimal otherDeductions;
+    private Boolean isReversed;
+    private String reversalReason;
 }

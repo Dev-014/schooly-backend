@@ -83,5 +83,38 @@ public class AdminHrLeaveController {
         leaveService.deleteLeave(resolveSchoolId(pathSchoolId, paramSchoolId), leaveId);
         return ResponseEntity.noContent().build();
     }
+
+    @GetMapping("/{leaveId}/logs")
+    public ResponseEntity<List<com.school.erp.entity.hr.StaffLeaveApprovalLog>> getApprovalLogs(
+            @PathVariable Long leaveId) {
+        return ResponseEntity.ok(leaveService.getApprovalLogs(leaveId));
+    }
+
+    @GetMapping("/approval-configs")
+    @PermissionRequired("leave_management.staff_leaves.edit")
+    public ResponseEntity<List<com.school.erp.entity.hr.LeaveApprovalConfig>> getApprovalConfigs(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId) {
+        return ResponseEntity.ok(leaveService.getApprovalConfigs(resolveSchoolId(pathSchoolId, paramSchoolId)));
+    }
+
+    @PostMapping("/approval-configs")
+    @PermissionRequired("leave_management.staff_leaves.edit")
+    public ResponseEntity<com.school.erp.entity.hr.LeaveApprovalConfig> saveApprovalConfig(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @RequestBody com.school.erp.entity.hr.LeaveApprovalConfig config) {
+        return ResponseEntity.ok(leaveService.saveApprovalConfig(resolveSchoolId(pathSchoolId, paramSchoolId), config));
+    }
+
+    @DeleteMapping("/approval-configs/{configId}")
+    @PermissionRequired("leave_management.staff_leaves.edit")
+    public ResponseEntity<Void> deleteApprovalConfig(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @PathVariable Long configId) {
+        leaveService.deleteApprovalConfig(resolveSchoolId(pathSchoolId, paramSchoolId), configId);
+        return ResponseEntity.noContent().build();
+    }
 }
 

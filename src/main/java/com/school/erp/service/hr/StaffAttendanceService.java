@@ -1,17 +1,25 @@
 package com.school.erp.service.hr;
 
 import com.school.erp.dto.hr.BulkStaffAttendanceRequest;
+import com.school.erp.dto.hr.MobileAttendanceRequest;
 import com.school.erp.dto.hr.StaffAttendanceDTO;
 import com.school.erp.dto.hr.StaffAttendanceReportDTO;
 import com.school.erp.dto.hr.StaffAttendanceRequest;
 import com.school.erp.dto.hr.StaffAttendanceStatsDTO;
 import com.school.erp.dto.hr.StaffMonthlyAttendanceBreakdownDTO;
+import com.school.erp.entity.auth.User;
 import com.school.erp.entity.hr.Staff;
 import com.school.erp.entity.hr.StaffAttendance;
+import com.school.erp.entity.hr.StaffAttendanceAuditLog;
 import com.school.erp.entity.hr.StaffLeave;
+import com.school.erp.entity.superadmin.School;
+import com.school.erp.repository.auth.UserRepository;
+import com.school.erp.repository.hr.StaffAttendanceAuditLogRepository;
 import com.school.erp.repository.hr.StaffLeaveRepository;
 import com.school.erp.repository.hr.StaffRepository;
 import com.school.erp.repository.hr.StaffAttendanceRepository;
+import com.school.erp.repository.superadmin.SchoolRepository;
+import com.school.erp.security.AuthContextHolder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +28,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -30,15 +40,30 @@ public class StaffAttendanceService {
     private final StaffAttendanceRepository staffAttendanceRepository;
     private final StaffRepository staffRepository;
     private final StaffLeaveRepository staffLeaveRepository;
+    private final StaffAttendanceAuditLogRepository auditLogRepository;
+    private final SchoolRepository schoolRepository;
+    private final UserRepository userRepository;
+
+    private void enforceManualAttendanceAuthorized() {
+        var ctx = AuthContextHolder.get();
+        if (ctx != null && ctx.role() != null && "TEACHER".equalsIgnoreCase(ctx.role().name())) {
+            throw new IllegalArgumentException("Teachers cannot manually mark or edit attendance. Please use mobile location-based check-in.");
+        }
+    }
 
     @Transactional
     public StaffAttendanceDTO markAttendance(Long schoolId, StaffAttendanceRequest request) {
+        enforceManualAttendanceAuthorized();
         Staff staff = staffRepository.findByIdAndSchoolId(request.getStaffId(), schoolId)
                 .orElseThrow(() -> new RuntimeException("Staff not found in this school"));
 
         StaffAttendance attendance = staffAttendanceRepository
                 .findByStaffIdAndAttendanceDate(request.getStaffId(), request.getAttendanceDate())
                 .orElse(new StaffAttendance());
+
+        boolean isCorrection = attendance.getId() != null;
+        String prevStatus = attendance.getStatus();
+        String prevNotes = attendance.getNotes();
 
         attendance.setSchool(staff.getSchool());
         attendance.setStaff(staff);
@@ -47,6 +72,10 @@ public class StaffAttendanceService {
         attendance.setCheckInTime(request.getCheckInTime());
         attendance.setCheckOutTime(request.getCheckOutTime());
         attendance.setNotes(request.getNotes());
+        attendance.setMarkedVia(request.getMarkedVia() != null ? request.getMarkedVia() : "WEB");
+        if (request.getLatitude() != null) attendance.setLatitude(request.getLatitude());
+        if (request.getLongitude() != null) attendance.setLongitude(request.getLongitude());
+        if (request.getLocationAddress() != null) attendance.setLocationAddress(request.getLocationAddress());
 
         if (request.getCheckInTime() != null && request.getCheckOutTime() != null) {
             long minutes = Math.max(0, Duration.between(request.getCheckInTime(), request.getCheckOutTime()).toMinutes());
@@ -57,6 +86,29 @@ public class StaffAttendanceService {
         }
 
         StaffAttendance saved = staffAttendanceRepository.save(attendance);
+
+        if (isCorrection && auditLogRepository != null && (!Objects.equals(prevStatus, saved.getStatus()) || !Objects.equals(prevNotes, saved.getNotes()))) {
+            var ctx = AuthContextHolder.get();
+            Long actorId = ctx != null ? ctx.userId() : null;
+            String actorName = (actorId != null && userRepository != null)
+                    ? userRepository.findById(actorId).map(User::getName).orElse("Admin #" + actorId)
+                    : "System Admin";
+            StaffAttendanceAuditLog log = new StaffAttendanceAuditLog();
+            log.setSchoolId(schoolId);
+            log.setStaffAttendanceId(saved.getId());
+            log.setStaffId(staff.getId());
+            log.setAttendanceDate(saved.getAttendanceDate());
+            log.setPreviousStatus(prevStatus);
+            log.setNewStatus(saved.getStatus());
+            log.setPreviousNotes(prevNotes);
+            log.setNewNotes(saved.getNotes());
+            log.setChangedByUserId(actorId);
+            log.setChangedByName(actorName);
+            log.setReason(request.getCorrectionReason() != null ? request.getCorrectionReason() : "Admin correction");
+            log.setChangedAt(LocalDateTime.now());
+            auditLogRepository.save(log);
+        }
+
         return mapToDTO(saved, staff);
     }
 
@@ -115,7 +167,8 @@ public class StaffAttendanceService {
                 .collect(Collectors.toMap(a -> a.getStaff().getId(), a -> a, (a1, a2) -> a1));
 
         // Map of staffId -> approved leave covering this date
-        Map<Long, StaffLeave> approvedLeaveMap = staffLeaveRepository.findBySchoolId(schoolId).stream()
+        Map<Long, StaffLeave> approvedLeaveMap = (staffLeaveRepository != null ? staffLeaveRepository.findBySchoolId(schoolId) : List.<StaffLeave>of())
+                .stream()
                 .filter(l -> "APPROVED".equalsIgnoreCase(l.getStatus())
                         && l.getStaff() != null
                         && l.getStartDate() != null
@@ -229,6 +282,11 @@ public class StaffAttendanceService {
                 .checkOutTime(attendance.getCheckOutTime())
                 .workingHours(attendance.getWorkingHours())
                 .notes(attendance.getNotes())
+                .latitude(attendance.getLatitude())
+                .longitude(attendance.getLongitude())
+                .markedVia(attendance.getMarkedVia() != null ? attendance.getMarkedVia() : "WEB")
+                .locationAddress(attendance.getLocationAddress())
+                .distanceMeters(attendance.getDistanceMeters())
                 .build();
     }
 
@@ -374,6 +432,121 @@ public class StaffAttendanceService {
                 .totalStaff((long) staffList.size())
                 .items(items)
                 .build();
+    }
+
+    @Transactional
+    public StaffAttendanceDTO markMobileAttendance(Long schoolId, MobileAttendanceRequest request) {
+        var ctx = AuthContextHolder.get();
+        if (ctx == null || ctx.userId() == null) {
+            throw new IllegalStateException("Authenticated user required for mobile attendance");
+        }
+        Staff staff = staffRepository.findBySchoolIdAndUserId(schoolId, ctx.userId())
+                .or(() -> staffRepository.findByUserId(ctx.userId()).filter(s -> s.getSchool() != null && s.getSchool().getId().equals(schoolId)))
+                .orElseThrow(() -> new IllegalStateException("Staff profile not found for current user"));
+
+        if ("INACTIVE".equalsIgnoreCase(staff.getStatus())) {
+            throw new IllegalStateException("Inactive staff cannot mark attendance");
+        }
+
+        if (request.getLatitude() == null || request.getLongitude() == null) {
+            throw new IllegalArgumentException("GPS latitude and longitude are required for mobile attendance.");
+        }
+
+        School school = schoolRepository.findById(schoolId)
+                .orElseThrow(() -> new RuntimeException("School not found"));
+
+        double distanceMeters = 0.0;
+        if (school.getAttendanceLatitude() != null && school.getAttendanceLongitude() != null) {
+            int maxRadius = school.getAttendanceRadiusMeters() != null ? school.getAttendanceRadiusMeters() : 200;
+            distanceMeters = haversineMeters(
+                    school.getAttendanceLatitude(),
+                    school.getAttendanceLongitude(),
+                    request.getLatitude(),
+                    request.getLongitude()
+            );
+            if (distanceMeters > maxRadius) {
+                throw new IllegalArgumentException(
+                        String.format("Outside permitted school attendance radius (%.0fm away; max %dm allowed).", distanceMeters, maxRadius)
+                );
+            }
+        }
+
+        LocalDate today = LocalDate.now();
+        LocalTime now = LocalTime.now();
+        StaffAttendance attendance = staffAttendanceRepository
+                .findByStaffIdAndAttendanceDate(staff.getId(), today)
+                .orElse(new StaffAttendance());
+
+        attendance.setSchool(school);
+        attendance.setStaff(staff);
+        attendance.setAttendanceDate(today);
+        if (attendance.getStatus() == null) {
+            attendance.setStatus("PRESENT");
+        }
+        if ("CHECK_OUT".equalsIgnoreCase(request.getAction())) {
+            attendance.setCheckOutTime(now);
+            if (attendance.getCheckInTime() != null) {
+                long minutes = Math.max(0, Duration.between(attendance.getCheckInTime(), now).toMinutes());
+                attendance.setWorkingHours(BigDecimal.valueOf(minutes).divide(BigDecimal.valueOf(60), 2, RoundingMode.HALF_UP));
+            }
+        } else {
+            if (attendance.getCheckInTime() == null) {
+                attendance.setCheckInTime(now);
+            }
+            attendance.setStatus("PRESENT");
+        }
+
+        attendance.setMarkedVia("MOBILE");
+        attendance.setLatitude(request.getLatitude());
+        attendance.setLongitude(request.getLongitude());
+        attendance.setLocationAddress(request.getLocationAddress());
+        attendance.setDistanceMeters(BigDecimal.valueOf(distanceMeters).setScale(1, RoundingMode.HALF_UP).doubleValue());
+        if (request.getNotes() != null && !request.getNotes().isBlank()) {
+            attendance.setNotes(request.getNotes());
+        }
+
+        return mapToDTO(staffAttendanceRepository.save(attendance), staff);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> getLocationConfig(Long schoolId) {
+        School school = schoolRepository.findById(schoolId)
+                .orElseThrow(() -> new RuntimeException("School not found"));
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("latitude", school.getAttendanceLatitude());
+        map.put("longitude", school.getAttendanceLongitude());
+        map.put("radiusMeters", school.getAttendanceRadiusMeters() != null ? school.getAttendanceRadiusMeters() : 200);
+        return map;
+    }
+
+    @Transactional
+    public Map<String, Object> updateLocationConfig(Long schoolId, Double latitude, Double longitude, Integer radiusMeters) {
+        enforceManualAttendanceAuthorized();
+        School school = schoolRepository.findById(schoolId)
+                .orElseThrow(() -> new RuntimeException("School not found"));
+        school.setAttendanceLatitude(latitude);
+        school.setAttendanceLongitude(longitude);
+        school.setAttendanceRadiusMeters(radiusMeters != null && radiusMeters > 0 ? radiusMeters : 200);
+        schoolRepository.save(school);
+        return getLocationConfig(schoolId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<StaffAttendanceAuditLog> getAuditLogs(Long schoolId, LocalDate date) {
+        if (date != null) {
+            return auditLogRepository.findBySchoolIdAndAttendanceDateOrderByChangedAtDesc(schoolId, date);
+        }
+        return auditLogRepository.findBySchoolIdOrderByChangedAtDesc(schoolId);
+    }
+
+    private double haversineMeters(double lat1, double lon1, double lat2, double lon2) {
+        final double R = 6371000.0;
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLon = Math.toRadians(lon2 - lon1);
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+                * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 }
 

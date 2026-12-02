@@ -51,4 +51,19 @@ public class StaffAttendance {
 
     @Column(name = "correction_status")
     private String correctionStatus;
+
+    @Column(name = "latitude")
+    private Double latitude;
+
+    @Column(name = "longitude")
+    private Double longitude;
+
+    @Column(name = "marked_via")
+    private String markedVia = "WEB";
+
+    @Column(name = "location_address")
+    private String locationAddress;
+
+    @Column(name = "distance_meters")
+    private Double distanceMeters;
 }

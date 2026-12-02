@@ -31,4 +31,13 @@ public class SchoolLeaveType {
 
     @Column(name = "applicable_roles")
     private String applicableRoles;
+
+    @Column(name = "status")
+    private String status = "ACTIVE";
+
+    @Column(name = "policy_notes", columnDefinition = "TEXT")
+    private String policyNotes;
+
+    @Column(name = "reserve_on_pending")
+    private Boolean reserveOnPending = false;
 }

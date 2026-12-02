@@ -27,4 +27,9 @@ public class StaffAttendanceDTO {
     private LocalTime checkOutTime;
     private BigDecimal workingHours;
     private String notes;
+    private Double latitude;
+    private Double longitude;
+    private String markedVia;
+    private String locationAddress;
+    private Double distanceMeters;
 }

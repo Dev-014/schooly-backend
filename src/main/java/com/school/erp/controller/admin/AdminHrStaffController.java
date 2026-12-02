@@ -2,10 +2,12 @@ package com.school.erp.controller.admin;
 
 import com.school.erp.dto.auth.UserAssignmentRequest;
 import com.school.erp.dto.auth.UserAssignmentResponse;
+import com.school.erp.dto.hr.DeactivateStaffRequest;
 import com.school.erp.dto.hr.StaffBankAccountDTO;
 import com.school.erp.dto.hr.StaffBankAccountRequest;
 import com.school.erp.dto.hr.StaffDocumentDTO;
 import com.school.erp.dto.hr.StaffDocumentRequest;
+import com.school.erp.dto.hr.StaffPayrollDetailsDTO;
 import com.school.erp.dto.staff.StaffRequest;
 import com.school.erp.entity.hr.Staff;
 import com.school.erp.security.PermissionRequired;
@@ -145,5 +147,43 @@ public class AdminHrStaffController {
             @PathVariable Long id,
             @Valid @RequestBody StaffBankAccountRequest request) {
         return ResponseEntity.ok(hrStaffService.updateStaffBankAccount(resolveSchoolId(pathSchoolId, paramSchoolId), id, request));
+    }
+
+    @GetMapping("/{id}/payroll-details")
+    @PermissionRequired("staff_hr.staff_directory.view")
+    public ResponseEntity<StaffPayrollDetailsDTO> getStaffPayrollDetails(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @PathVariable Long id) {
+        return ResponseEntity.ok(hrStaffService.getStaffPayrollDetails(resolveSchoolId(pathSchoolId, paramSchoolId), id));
+    }
+
+    @PutMapping("/{id}/payroll-details")
+    @PermissionRequired("staff_hr.staff_directory.view")
+    public ResponseEntity<StaffPayrollDetailsDTO> updateStaffPayrollDetails(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @PathVariable Long id,
+            @RequestBody StaffPayrollDetailsDTO request) {
+        return ResponseEntity.ok(hrStaffService.updateStaffPayrollDetails(resolveSchoolId(pathSchoolId, paramSchoolId), id, request));
+    }
+
+    @PostMapping("/{id}/deactivate")
+    @PermissionRequired("staff_hr.staff_directory.view")
+    public ResponseEntity<Staff> deactivateStaff(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @PathVariable Long id,
+            @RequestBody(required = false) DeactivateStaffRequest request) {
+        return ResponseEntity.ok(hrStaffService.deactivateStaff(resolveSchoolId(pathSchoolId, paramSchoolId), id, request));
+    }
+
+    @PostMapping("/{id}/reactivate")
+    @PermissionRequired("staff_hr.staff_directory.view")
+    public ResponseEntity<Staff> reactivateStaff(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @PathVariable Long id) {
+        return ResponseEntity.ok(hrStaffService.reactivateStaff(resolveSchoolId(pathSchoolId, paramSchoolId), id));
     }
 }

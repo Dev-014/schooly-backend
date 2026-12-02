@@ -45,6 +45,22 @@ public class AdminHrPayrollController {
         return ResponseEntity.ok(payrollService.getAllPayrolls(resolveSchoolId(pathSchoolId, paramSchoolId)));
     }
 
+    @PostMapping("/preview-batch")
+    @PermissionRequired("staff_hr.payroll.view")
+    public ResponseEntity<List<StaffPayrollDTO>> previewBatchPayroll(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @RequestParam(required = false) String payrollMonth,
+            @RequestParam(required = false) Integer payrollYear,
+            @RequestBody(required = false) StaffPayrollBatchRequest request) {
+        String month = request != null && request.getPayrollMonth() != null ? request.getPayrollMonth() : payrollMonth;
+        Integer year = request != null && request.getPayrollYear() != null ? request.getPayrollYear() : payrollYear;
+        if (month == null || year == null) {
+            throw new IllegalArgumentException("Both payrollMonth and payrollYear are required");
+        }
+        return ResponseEntity.ok(payrollService.previewBatchPayroll(resolveSchoolId(pathSchoolId, paramSchoolId), month, year));
+    }
+
     @PostMapping("/generate-batch")
     @PermissionRequired("staff_hr.payroll.view")
     public ResponseEntity<List<StaffPayrollDTO>> generateBatchPayroll(
@@ -109,8 +125,34 @@ public class AdminHrPayrollController {
     public ResponseEntity<List<StaffPayrollDTO>> rollbackBatch(
             @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
             @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
-            @RequestBody Map<String, List<Long>> body) {
-        List<Long> payrollIds = body != null ? body.get("payrollIds") : List.of();
-        return ResponseEntity.ok(payrollService.rollbackPayrolls(resolveSchoolId(pathSchoolId, paramSchoolId), payrollIds));
+            @RequestBody Map<String, Object> body) {
+        @SuppressWarnings("unchecked")
+        List<Number> rawIds = body != null && body.get("payrollIds") instanceof List<?> ? (List<Number>) body.get("payrollIds") : List.of();
+        List<Long> payrollIds = rawIds.stream().map(Number::longValue).toList();
+        String reason = body != null && body.get("reason") != null ? String.valueOf(body.get("reason")) : null;
+        return ResponseEntity.ok(payrollService.rollbackPayrolls(resolveSchoolId(pathSchoolId, paramSchoolId), payrollIds, reason));
+    }
+
+    @GetMapping("/audit-logs")
+    @PermissionRequired("staff_hr.payroll.view")
+    public ResponseEntity<List<com.school.erp.entity.hr.StaffPayrollAuditLog>> getAuditLogs(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId) {
+        return ResponseEntity.ok(payrollService.getAuditLogs(resolveSchoolId(pathSchoolId, paramSchoolId)));
+    }
+
+    @GetMapping("/my")
+    public ResponseEntity<List<StaffPayrollDTO>> getMyPayrolls(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId) {
+        return ResponseEntity.ok(payrollService.getMyPayrolls(resolveSchoolId(pathSchoolId, paramSchoolId)));
+    }
+
+    @GetMapping("/my/{id}/payslip")
+    public ResponseEntity<StaffPayslipDTO> getMyPayslip(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @PathVariable Long id) {
+        return ResponseEntity.ok(payrollService.getMyPayslip(resolveSchoolId(pathSchoolId, paramSchoolId), id));
     }
 }

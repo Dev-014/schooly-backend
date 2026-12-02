@@ -59,4 +59,19 @@ public class StaffLeave {
 
     @Column(name = "attachment_url")
     private String attachmentUrl;
+
+    @Column(name = "day_type")
+    private String dayType = "FULL_DAY";
+
+    @Column(name = "is_unpaid")
+    private Boolean isUnpaid = false;
+
+    @Column(name = "approver_staff_id")
+    private Long approverStaffId;
+
+    @Column(name = "approved_at")
+    private java.time.LocalDateTime approvedAt;
+
+    @Column(name = "rejection_reason", columnDefinition = "TEXT")
+    private String rejectionReason;
 }

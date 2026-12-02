@@ -157,10 +157,17 @@ public class StaffService {
                 user.setPhone(request.phone());
                 user.setName(request.firstName() + (request.lastName() != null ? " " + request.lastName() : ""));
                 user.setEmail(request.email());
-                user.setStatus("ACTIVE");
+                user.setStatus("INACTIVE".equalsIgnoreCase(request.status()) ? "INACTIVE" : "ACTIVE");
                 generatedPassword = UUID.randomUUID().toString().substring(0, 8);
                 user.setPasswordHash(PASSWORD_ENCODER.encode(generatedPassword));
                 userRepository.save(user);
+            } else {
+                final Long existingUserId = user.getId();
+                boolean duplicateByUser = staffRepository.findBySchoolId(effectiveSchoolId).stream()
+                        .anyMatch(s -> s.getUserId() != null && s.getUserId().equals(existingUserId));
+                if (duplicateByUser) {
+                    throw new IllegalStateException("A staff member with this phone number already exists in this school.");
+                }
             }
             userIdToUse = user.getId();
         } else {
@@ -172,6 +179,15 @@ public class StaffService {
                     .ifPresent(s -> {
                         throw new IllegalStateException("User already has a staff profile in this school");
                     });
+        }
+
+        if (request.staffCode() != null && !request.staffCode().isBlank()) {
+            String trimmedCode = request.staffCode().trim();
+            boolean duplicateCode = staffRepository.findBySchoolId(effectiveSchoolId).stream()
+                    .anyMatch(s -> s.getStaffCode() != null && s.getStaffCode().equalsIgnoreCase(trimmedCode));
+            if (duplicateCode) {
+                throw new IllegalStateException("A staff member with Staff ID '" + trimmedCode + "' already exists in this school.");
+            }
         }
 
         final Long finalResolvedUserId = userIdToUse;

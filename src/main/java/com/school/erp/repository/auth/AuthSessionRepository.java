@@ -20,4 +20,6 @@ public interface AuthSessionRepository extends JpaRepository<AuthSession, Long> 
     }
 
     void deleteByAccessToken(String accessToken);
+
+    void deleteByUserId(Long userId);
 }

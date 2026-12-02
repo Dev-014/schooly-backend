@@ -158,6 +158,10 @@ public class AuthService {
         User user = userRepository.findByPhone(request.phone())
                 .orElseThrow(() -> new UnauthorizedException("User not found for phone " + request.phone()));
 
+        if (user.getStatus() != null && !"ACTIVE".equalsIgnoreCase(user.getStatus())) {
+            throw new UnauthorizedException("User account is inactive. Please contact your school administrator.");
+        }
+
         List<UserRoleMapping> userRoles = userRoleMappingRepository.findByUserIdAndIsActiveTrue(user.getId());
         List<String> roleNames = new ArrayList<>(userRoles.stream().map(r -> extractRoleEnum(r).name()).distinct().toList());
         if (roleNames.isEmpty()) {

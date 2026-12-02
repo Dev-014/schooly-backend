@@ -6,18 +6,26 @@ import com.school.erp.dto.hr.StaffLeaveBalanceDTO;
 import com.school.erp.dto.hr.StaffLeaveBalanceUpdateRequest;
 import com.school.erp.dto.hr.StaffLeaveDTO;
 import com.school.erp.dto.hr.StaffLeaveRequest;
+import com.school.erp.entity.auth.User;
+import com.school.erp.entity.hr.LeaveApprovalConfig;
 import com.school.erp.entity.hr.Staff;
 import com.school.erp.entity.hr.SchoolLeaveType;
 import com.school.erp.entity.hr.StaffLeave;
+import com.school.erp.entity.hr.StaffLeaveApprovalLog;
 import com.school.erp.entity.hr.StaffLeaveBalance;
 import com.school.erp.entity.notification.NotificationPriority;
 import com.school.erp.entity.notification.NotificationType;
 import com.school.erp.entity.superadmin.School;
+import com.school.erp.repository.auth.UserRepository;
+import com.school.erp.repository.auth.UserRoleMappingRepository;
+import com.school.erp.repository.hr.LeaveApprovalConfigRepository;
+import com.school.erp.repository.hr.StaffLeaveApprovalLogRepository;
 import com.school.erp.repository.hr.StaffRepository;
 import com.school.erp.repository.hr.SchoolLeaveTypeRepository;
 import com.school.erp.repository.hr.StaffLeaveBalanceRepository;
 import com.school.erp.repository.hr.StaffLeaveRepository;
 import com.school.erp.repository.superadmin.SchoolRepository;
+import com.school.erp.security.AuthContextHolder;
 import com.school.erp.service.notification.NotificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,7 +33,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.temporal.ChronoUnit;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -41,7 +51,38 @@ public class StaffLeaveService {
     private final SchoolRepository schoolRepository;
 
     @Autowired(required = false)
+    private LeaveApprovalConfigRepository approvalConfigRepository;
+
+    @Autowired(required = false)
+    private StaffLeaveApprovalLogRepository approvalLogRepository;
+
+    @Autowired(required = false)
+    private UserRepository userRepository;
+
+    @Autowired(required = false)
+    private UserRoleMappingRepository userRoleMappingRepository;
+
+    @Autowired(required = false)
     private NotificationService notificationService;
+
+    private BigDecimal calculateWorkingLeaveDays(LocalDate start, LocalDate end, String dayType) {
+        if (end.isBefore(start)) {
+            throw new IllegalArgumentException("End date must be after start date");
+        }
+        long workingDays = 0;
+        for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
+            if (d.getDayOfWeek() != DayOfWeek.SUNDAY) {
+                workingDays++;
+            }
+        }
+        if (workingDays == 0) {
+            workingDays = java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1;
+        }
+        if (workingDays == 1 && dayType != null && dayType.toUpperCase().contains("HALF")) {
+            return new BigDecimal("0.5");
+        }
+        return BigDecimal.valueOf(workingDays);
+    }
 
     @Transactional
     public StaffLeaveDTO applyLeave(Long schoolId, StaffLeaveRequest request) {
@@ -50,9 +91,9 @@ public class StaffLeaveService {
                 .or(() -> targetStaffId != null ? staffRepository.findBySchoolIdAndUserId(schoolId, targetStaffId) : java.util.Optional.empty())
                 .or(() -> targetStaffId != null ? staffRepository.findByUserId(targetStaffId).filter(s -> s.getSchool() != null && s.getSchool().getId().equals(schoolId)) : java.util.Optional.empty())
                 .or(() -> {
-                    if (com.school.erp.security.AuthContextHolder.get() != null && com.school.erp.security.AuthContextHolder.get().userId() != null) {
-                        return staffRepository.findBySchoolIdAndUserId(schoolId, com.school.erp.security.AuthContextHolder.get().userId())
-                                .or(() -> staffRepository.findByUserId(com.school.erp.security.AuthContextHolder.get().userId()));
+                    if (AuthContextHolder.get() != null && AuthContextHolder.get().userId() != null) {
+                        return staffRepository.findBySchoolIdAndUserId(schoolId, AuthContextHolder.get().userId())
+                                .or(() -> staffRepository.findByUserId(AuthContextHolder.get().userId()));
                     }
                     return java.util.Optional.empty();
                 })
@@ -65,9 +106,48 @@ public class StaffLeaveService {
             throw new RuntimeException("Leave type doesn't belong to this school");
         }
 
-        long days = ChronoUnit.DAYS.between(request.getStartDate(), request.getEndDate()) + 1;
-        if (days <= 0) {
-            throw new RuntimeException("End date must be after start date");
+        if ("INACTIVE".equalsIgnoreCase(leaveType.getStatus())) {
+            throw new IllegalArgumentException("Selected leave type is currently inactive.");
+        }
+
+        String dayType = request.getDayType() != null && !request.getDayType().isBlank() ? request.getDayType() : "FULL_DAY";
+        BigDecimal days = calculateWorkingLeaveDays(request.getStartDate(), request.getEndDate(), dayType);
+
+        // Prevent duplicate or overlapping leave requests
+        boolean hasOverlap = staffLeaveRepository.findBySchoolId(schoolId).stream()
+                .filter(existing -> existing.getStaff() != null && existing.getStaff().getId().equals(staff.getId()))
+                .filter(existing -> !"REJECTED".equalsIgnoreCase(existing.getStatus()) && !"CANCELLED".equalsIgnoreCase(existing.getStatus()))
+                .anyMatch(existing -> existing.getStartDate() != null && existing.getEndDate() != null
+                        && !request.getEndDate().isBefore(existing.getStartDate())
+                        && !request.getStartDate().isAfter(existing.getEndDate()));
+        if (hasOverlap) {
+            throw new IllegalArgumentException("An overlapping leave request already exists for the selected dates.");
+        }
+
+        // Validate available leave balance for paid leave types
+        boolean isPaid = leaveType.getIsPaid() == null || leaveType.getIsPaid();
+        if (isPaid) {
+            StaffLeaveBalance existingBal = leaveBalanceRepository.findByStaffIdAndLeaveTypeId(staff.getId(), leaveType.getId()).orElse(null);
+            BigDecimal totalEntitlement = existingBal != null && existingBal.getTotalLeaves() != null
+                    ? existingBal.getTotalLeaves()
+                    : BigDecimal.valueOf(leaveType.getDaysAllowed() != null ? leaveType.getDaysAllowed() : 0);
+            BigDecimal used = existingBal != null && existingBal.getUsedLeaves() != null
+                    ? existingBal.getUsedLeaves()
+                    : BigDecimal.ZERO;
+            BigDecimal pendingReserved = Boolean.TRUE.equals(leaveType.getReserveOnPending())
+                    ? staffLeaveRepository.findBySchoolId(schoolId).stream()
+                        .filter(l -> l.getStaff() != null && l.getStaff().getId().equals(staff.getId())
+                                && leaveType.getId().equals(l.getLeaveTypeId())
+                                && "PENDING".equalsIgnoreCase(l.getStatus()))
+                        .map(l -> l.getNumberOfDays() != null ? l.getNumberOfDays() : BigDecimal.ONE)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add)
+                    : BigDecimal.ZERO;
+            BigDecimal available = totalEntitlement.subtract(used).subtract(pendingReserved);
+            if (available.compareTo(days) < 0) {
+                throw new IllegalArgumentException("Insufficient leave balance for " + leaveType.getName()
+                        + ". Available: " + available.stripTrailingZeros().toPlainString()
+                        + " day(s), Requested: " + days.stripTrailingZeros().toPlainString() + " day(s).");
+            }
         }
 
         StaffLeave leave = new StaffLeave();
@@ -76,7 +156,9 @@ public class StaffLeaveService {
         leave.setLeaveTypeId(leaveType.getId());
         leave.setStartDate(request.getStartDate());
         leave.setEndDate(request.getEndDate());
-        leave.setNumberOfDays(BigDecimal.valueOf(days));
+        leave.setNumberOfDays(days);
+        leave.setDayType(dayType);
+        leave.setIsUnpaid(!isPaid);
         leave.setReason(request.getReason());
         leave.setStatus(request.getStatus() != null ? request.getStatus() : "PENDING");
         leave.setReply(request.getReply());
@@ -85,6 +167,21 @@ public class StaffLeaveService {
         leave.setAttachmentUrl(request.getAttachmentUrl());
 
         StaffLeave saved = staffLeaveRepository.save(leave);
+
+        if (approvalLogRepository != null) {
+            StaffLeaveApprovalLog log = new StaffLeaveApprovalLog();
+            log.setSchoolId(schoolId);
+            log.setStaffLeaveId(saved.getId());
+            log.setApprovalLevel(1);
+            log.setAction("SUBMITTED");
+            log.setActorStaffId(staff.getId());
+            log.setActorUserId(staff.getUserId());
+            log.setActorName(((staff.getFirstName() != null ? staff.getFirstName() : "") + " " + (staff.getLastName() != null ? staff.getLastName() : "")).trim());
+            log.setComments(request.getReason());
+            log.setActedAt(LocalDateTime.now());
+            approvalLogRepository.save(log);
+        }
+
         StaffLeaveDTO dto = mapToDTO(saved);
 
         if (notificationService != null) {
@@ -130,10 +227,11 @@ public class StaffLeaveService {
             throw new IllegalArgumentException("Staff cannot approve their own leave request");
         }
 
+        Long actorUserId = AuthContextHolder.get() != null ? AuthContextHolder.get().userId() : null;
         Long approverStaffId = adminStaffId;
-        if (approverStaffId == null && com.school.erp.security.AuthContextHolder.get() != null
-                && com.school.erp.security.AuthContextHolder.get().userId() != null) {
-            approverStaffId = staffRepository.findByUserId(com.school.erp.security.AuthContextHolder.get().userId())
+        if (approverStaffId == null && actorUserId != null) {
+            approverStaffId = staffRepository.findBySchoolIdAndUserId(schoolId, actorUserId)
+                    .or(() -> staffRepository.findByUserId(actorUserId))
                     .map(Staff::getId)
                     .orElse(null);
         }
@@ -142,21 +240,83 @@ public class StaffLeaveService {
             throw new IllegalArgumentException("Staff cannot approve their own leave request");
         }
 
-        leave.setStatus(status);
-        if (approverComments != null && !approverComments.trim().isEmpty()) {
-            leave.setReply(approverComments.trim());
+        // Check configurable leave approval authority & sequential multi-level approval if active rules exist
+        List<LeaveApprovalConfig> activeConfigs = approvalConfigRepository != null
+                ? approvalConfigRepository.findBySchoolIdAndIsActiveTrueOrderByApprovalLevelAscIdAsc(schoolId)
+                : List.of();
+        List<Integer> distinctLevels = activeConfigs.stream()
+                .map(c -> c.getApprovalLevel() != null ? c.getApprovalLevel() : 1)
+                .distinct()
+                .sorted()
+                .toList();
+        int approvedLevelsCount = (approvalLogRepository != null && !distinctLevels.isEmpty())
+                ? (int) approvalLogRepository.findByStaffLeaveIdOrderByActedAtAsc(leaveId).stream()
+                        .filter(l -> "APPROVED".equalsIgnoreCase(l.getAction()))
+                        .map(StaffLeaveApprovalLog::getApprovalLevel)
+                        .distinct()
+                        .count()
+                : 0;
+        int currentRequiredLevel = !distinctLevels.isEmpty()
+                ? distinctLevels.get(Math.min(approvedLevelsCount, distinctLevels.size() - 1))
+                : 1;
+
+        if (!activeConfigs.isEmpty() && actorUserId != null && userRoleMappingRepository != null) {
+            var ctx = AuthContextHolder.get();
+            boolean isSuperAdmin = ctx != null && ctx.role() != null && "SUPER_ADMIN".equalsIgnoreCase(ctx.role().name());
+            if (!isSuperAdmin) {
+                final Long finalApproverStaffId = approverStaffId;
+                List<String> actorRoleIds = userRoleMappingRepository.findBySchoolIdAndUserIdAndIsActiveTrue(schoolId, actorUserId)
+                        .stream().map(m -> m.getRole().getId()).toList();
+                boolean authorized = activeConfigs.stream()
+                        .filter(cfg -> (cfg.getApprovalLevel() != null ? cfg.getApprovalLevel() : 1) == currentRequiredLevel)
+                        .anyMatch(cfg ->
+                                ("STAFF".equalsIgnoreCase(cfg.getApproverType()) && finalApproverStaffId != null && finalApproverStaffId.equals(cfg.getStaffId()))
+                                        || ("ROLE".equalsIgnoreCase(cfg.getApproverType()) && cfg.getRoleId() != null && actorRoleIds.contains(cfg.getRoleId()))
+                        );
+                if (!authorized) {
+                    throw new IllegalArgumentException("You are not configured as an authorized Level " + currentRequiredLevel + " leave approver for this school.");
+                }
+            }
         }
+
+        String previousStatus = leave.getStatus();
+        String normalizedStatus = status != null ? status.toUpperCase() : "APPROVED";
+        boolean hasMoreLevels = "APPROVED".equals(normalizedStatus)
+                && !distinctLevels.isEmpty()
+                && (approvedLevelsCount + 1) < distinctLevels.size();
+
+        if (hasMoreLevels) {
+            Integer nextLevel = distinctLevels.get(approvedLevelsCount + 1);
+            leave.setStatus("PENDING");
+            leave.setReply("Level " + currentRequiredLevel + " approved; awaiting Level " + nextLevel + " approval."
+                    + (approverComments != null && !approverComments.isBlank() ? " (" + approverComments.trim() + ")" : ""));
+        } else {
+            leave.setStatus(normalizedStatus);
+            if (approverComments != null && !approverComments.trim().isEmpty()) {
+                leave.setReply(approverComments.trim());
+                if ("REJECTED".equals(normalizedStatus)) {
+                    leave.setRejectionReason(approverComments.trim());
+                }
+            }
+        }
+        leave.setApproverStaffId(approverStaffId);
+        leave.setApprovedAt(LocalDateTime.now());
         if (approverStaffId != null) {
             leave.setApprovedBy(approverStaffId);
-        } else if (com.school.erp.security.AuthContextHolder.get() != null
-                && com.school.erp.security.AuthContextHolder.get().userId() != null) {
-            leave.setApprovedBy(com.school.erp.security.AuthContextHolder.get().userId());
+        } else if (actorUserId != null) {
+            leave.setApprovedBy(actorUserId);
         } else {
             leave.setApprovedBy(null);
         }
 
-        // Update Leave Balance if APPROVED
-        if ("APPROVED".equalsIgnoreCase(status)) {
+        // Idempotent Leave Balance updates (only deduct when final level approves)
+        boolean wasApproved = "APPROVED".equalsIgnoreCase(previousStatus);
+        boolean isNowApproved = !hasMoreLevels && "APPROVED".equalsIgnoreCase(normalizedStatus);
+        BigDecimal days = leave.getNumberOfDays() != null ? leave.getNumberOfDays() : BigDecimal.ONE;
+
+        if (!wasApproved && isNowApproved) {
+            SchoolLeaveType lt = leaveTypeRepository.findById(leave.getLeaveTypeId()).orElse(null);
+            BigDecimal defaultQuota = lt != null && lt.getDaysAllowed() != null ? BigDecimal.valueOf(lt.getDaysAllowed()) : BigDecimal.ZERO;
             StaffLeaveBalance balance = leaveBalanceRepository
                     .findByStaffIdAndLeaveTypeId(leave.getStaff().getId(), leave.getLeaveTypeId())
                     .orElseGet(() -> {
@@ -164,19 +324,43 @@ public class StaffLeaveService {
                         b.setSchool(leave.getSchool());
                         b.setStaff(leave.getStaff());
                         b.setLeaveTypeId(leave.getLeaveTypeId());
-                        b.setTotalLeaves(BigDecimal.ZERO);
+                        b.setTotalLeaves(defaultQuota);
                         b.setUsedLeaves(BigDecimal.ZERO);
-                        b.setRemainingLeaves(BigDecimal.ZERO);
+                        b.setRemainingLeaves(defaultQuota);
                         return b;
                     });
-            
-            BigDecimal days = leave.getNumberOfDays() != null ? leave.getNumberOfDays() : BigDecimal.ONE;
             balance.setUsedLeaves(balance.getUsedLeaves().add(days));
-            balance.setRemainingLeaves(balance.getTotalLeaves().subtract(balance.getUsedLeaves()));
+            balance.setRemainingLeaves(balance.getTotalLeaves().subtract(balance.getUsedLeaves()).max(BigDecimal.ZERO));
             leaveBalanceRepository.save(balance);
+        } else if (wasApproved && !isNowApproved) {
+            leaveBalanceRepository.findByStaffIdAndLeaveTypeId(leave.getStaff().getId(), leave.getLeaveTypeId())
+                    .ifPresent(balance -> {
+                        BigDecimal newUsed = balance.getUsedLeaves().subtract(days).max(BigDecimal.ZERO);
+                        balance.setUsedLeaves(newUsed);
+                        balance.setRemainingLeaves(balance.getTotalLeaves().subtract(newUsed).max(BigDecimal.ZERO));
+                        leaveBalanceRepository.save(balance);
+                    });
         }
 
         StaffLeave saved = staffLeaveRepository.save(leave);
+
+        if (approvalLogRepository != null) {
+            String actorName = (actorUserId != null && userRepository != null)
+                    ? userRepository.findById(actorUserId).map(User::getName).orElse("Approver #" + actorUserId)
+                    : "Admin";
+            StaffLeaveApprovalLog log = new StaffLeaveApprovalLog();
+            log.setSchoolId(schoolId);
+            log.setStaffLeaveId(saved.getId());
+            log.setApprovalLevel(currentRequiredLevel);
+            log.setAction(normalizedStatus);
+            log.setActorUserId(actorUserId);
+            log.setActorStaffId(approverStaffId);
+            log.setActorName(actorName);
+            log.setComments(approverComments);
+            log.setActedAt(LocalDateTime.now());
+            approvalLogRepository.save(log);
+        }
+
         StaffLeaveDTO dto = mapToDTO(saved);
 
         if (notificationService != null && saved.getStaff() != null) {
@@ -250,6 +434,10 @@ public class StaffLeaveService {
         dto.setAttachmentFileId(leave.getAttachmentFileId());
         dto.setAttachmentFileName(leave.getAttachmentFileName());
         dto.setAttachmentUrl(leave.getAttachmentUrl());
+        dto.setDayType(leave.getDayType());
+        dto.setIsUnpaid(leave.getIsUnpaid());
+        dto.setApprovedAt(leave.getApprovedAt());
+        dto.setRejectionReason(leave.getRejectionReason());
         return dto;
     }
 
@@ -417,7 +605,56 @@ public class StaffLeaveService {
         if (leave.getSchool() == null || !leave.getSchool().getId().equals(schoolId)) {
             throw new RuntimeException("Leave record does not belong to this school");
         }
+        if ("APPROVED".equalsIgnoreCase(leave.getStatus()) && leave.getStaff() != null) {
+            BigDecimal days = leave.getNumberOfDays() != null ? leave.getNumberOfDays() : BigDecimal.ONE;
+            leaveBalanceRepository.findByStaffIdAndLeaveTypeId(leave.getStaff().getId(), leave.getLeaveTypeId())
+                    .ifPresent(balance -> {
+                        BigDecimal newUsed = balance.getUsedLeaves().subtract(days).max(BigDecimal.ZERO);
+                        balance.setUsedLeaves(newUsed);
+                        balance.setRemainingLeaves(balance.getTotalLeaves().subtract(newUsed).max(BigDecimal.ZERO));
+                        leaveBalanceRepository.save(balance);
+                    });
+        }
         staffLeaveRepository.delete(leave);
+    }
+
+    @Transactional(readOnly = true)
+    public List<LeaveApprovalConfig> getApprovalConfigs(Long schoolId) {
+        return approvalConfigRepository.findBySchoolIdOrderByApprovalLevelAscIdAsc(schoolId);
+    }
+
+    @Transactional
+    public LeaveApprovalConfig saveApprovalConfig(Long schoolId, LeaveApprovalConfig req) {
+        LeaveApprovalConfig cfg = req.getId() != null
+                ? approvalConfigRepository.findById(req.getId()).orElse(new LeaveApprovalConfig())
+                : new LeaveApprovalConfig();
+        cfg.setSchoolId(schoolId);
+        cfg.setApprovalLevel(req.getApprovalLevel() != null ? req.getApprovalLevel() : 1);
+        cfg.setApproverType(req.getApproverType() != null ? req.getApproverType() : "ROLE");
+        cfg.setRoleId(req.getRoleId());
+        cfg.setStaffId(req.getStaffId());
+        cfg.setResponsibilities(req.getResponsibilities());
+        cfg.setIsActive(req.getIsActive() != null ? req.getIsActive() : true);
+        cfg.setUpdatedAt(LocalDateTime.now());
+        if (cfg.getCreatedAt() == null) {
+            cfg.setCreatedAt(LocalDateTime.now());
+        }
+        return approvalConfigRepository.save(cfg);
+    }
+
+    @Transactional
+    public void deleteApprovalConfig(Long schoolId, Long configId) {
+        LeaveApprovalConfig cfg = approvalConfigRepository.findById(configId)
+                .orElseThrow(() -> new RuntimeException("Approval config not found"));
+        if (!schoolId.equals(cfg.getSchoolId())) {
+            throw new RuntimeException("Config does not belong to this school");
+        }
+        approvalConfigRepository.delete(cfg);
+    }
+
+    @Transactional(readOnly = true)
+    public List<StaffLeaveApprovalLog> getApprovalLogs(Long leaveId) {
+        return approvalLogRepository.findByStaffLeaveIdOrderByActedAtAsc(leaveId);
     }
 
     @Transactional(readOnly = true)

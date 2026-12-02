@@ -111,4 +111,19 @@ public class Staff {
 
     @Column(name = "notes")
     private String notes;
+
+    @Column(name = "inactive_date")
+    private LocalDate inactiveDate;
+
+    @Column(name = "inactive_reason")
+    private String inactiveReason;
+
+    @Column(name = "inactive_remarks")
+    private String inactiveRemarks;
+
+    @Column(name = "deactivated_by")
+    private Long deactivatedBy;
+
+    @Column(name = "deactivated_at")
+    private java.time.LocalDateTime deactivatedAt;
 }

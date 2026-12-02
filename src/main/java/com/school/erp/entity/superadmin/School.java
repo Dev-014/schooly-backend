@@ -89,4 +89,13 @@ public class School {
 
     @Column(name = "created_at", insertable = false, updatable = false)
     private LocalDateTime createdAt;
+
+    @Column(name = "attendance_latitude")
+    private Double attendanceLatitude;
+
+    @Column(name = "attendance_longitude")
+    private Double attendanceLongitude;
+
+    @Column(name = "attendance_radius_meters")
+    private Integer attendanceRadiusMeters = 200;
 }

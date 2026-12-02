@@ -29,6 +29,11 @@ public class StaffLeaveDTO {
     private java.util.UUID attachmentFileId;
     private String attachmentFileName;
     private String attachmentUrl;
+    private String dayType;
+    private Boolean isUnpaid;
+    private java.time.LocalDateTime approvedAt;
+    private String rejectionReason;
+    private String approverName;
 
     @JsonProperty("fromDate")
     public LocalDate getFromDate() {

@@ -23,6 +23,15 @@ public class RoleAuthorizationInterceptor implements HandlerInterceptor {
             return true;
         }
 
+        String uri = request.getRequestURI();
+        AuthenticatedUser current = AuthContextHolder.get();
+        if (current != null && current.role() != null
+                && (current.role() == UserRole.STUDENT || current.role() == UserRole.PARENT)
+                && uri != null
+                && (uri.contains("/hr/") || uri.startsWith("/api/staff"))) {
+            throw new ForbiddenException("Students and Parents are not authorized to access HR resources.");
+        }
+
         RoleRequired roleRequired = handlerMethod.getMethodAnnotation(RoleRequired.class);
         if (roleRequired == null) {
             return true; // No role restriction on this method

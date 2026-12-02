@@ -56,4 +56,64 @@ public class StaffPayroll {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "details_json", columnDefinition = "jsonb")
     private String detailsJson;
+
+    @Column(name = "working_days")
+    private Integer workingDays = 30;
+
+    @Column(name = "payable_days")
+    private BigDecimal payableDays = BigDecimal.valueOf(30);
+
+    @Column(name = "absent_days")
+    private BigDecimal absentDays = BigDecimal.ZERO;
+
+    @Column(name = "unpaid_leave_days")
+    private BigDecimal unpaidLeaveDays = BigDecimal.ZERO;
+
+    @Column(name = "leave_deduction")
+    private BigDecimal leaveDeduction = BigDecimal.ZERO;
+
+    @Column(name = "advance_deduction")
+    private BigDecimal advanceDeduction = BigDecimal.ZERO;
+
+    @Column(name = "hra")
+    private BigDecimal hra = BigDecimal.ZERO;
+
+    @Column(name = "da")
+    private BigDecimal da = BigDecimal.ZERO;
+
+    @Column(name = "ta")
+    private BigDecimal ta = BigDecimal.ZERO;
+
+    @Column(name = "special_allowance")
+    private BigDecimal specialAllowance = BigDecimal.ZERO;
+
+    @Column(name = "pf")
+    private BigDecimal pf = BigDecimal.ZERO;
+
+    @Column(name = "tds")
+    private BigDecimal tds = BigDecimal.ZERO;
+
+    @Column(name = "esic")
+    private BigDecimal esic = BigDecimal.ZERO;
+
+    @Column(name = "other_deductions")
+    private BigDecimal otherDeductions = BigDecimal.ZERO;
+
+    @Column(name = "finalized_at")
+    private java.time.LocalDateTime finalizedAt;
+
+    @Column(name = "finalized_by")
+    private Long finalizedBy;
+
+    @Column(name = "is_reversed")
+    private Boolean isReversed = false;
+
+    @Column(name = "reversed_at")
+    private java.time.LocalDateTime reversedAt;
+
+    @Column(name = "reversed_by")
+    private Long reversedBy;
+
+    @Column(name = "reversal_reason", columnDefinition = "TEXT")
+    private String reversalReason;
 }

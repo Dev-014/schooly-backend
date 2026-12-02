@@ -1,9 +1,11 @@
 package com.school.erp.controller.admin;
 
 import com.school.erp.dto.hr.BulkStaffAttendanceRequest;
+import com.school.erp.dto.hr.MobileAttendanceRequest;
 import com.school.erp.dto.hr.StaffAttendanceDTO;
 import com.school.erp.dto.hr.StaffAttendanceRequest;
 import com.school.erp.dto.hr.StaffAttendanceStatsDTO;
+import com.school.erp.entity.hr.StaffAttendanceAuditLog;
 import com.school.erp.security.PermissionRequired;
 import com.school.erp.service.hr.StaffAttendanceService;
 import jakarta.validation.Valid;
@@ -14,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping({"/api/v1/admin/schools/{schoolId}/hr/attendance", "/api/v1/admin/hr/attendance"})
@@ -96,5 +99,46 @@ public class AdminHrAttendanceController {
             @RequestParam(required = false) Long departmentId) {
         Long effectiveSchoolId = pathSchoolId != null ? pathSchoolId : paramSchoolId;
         return ResponseEntity.ok(attendanceService.getAttendanceMonthlyReport(effectiveSchoolId, year, month, departmentId));
+    }
+
+    @PostMapping("/mobile-check-in")
+    public ResponseEntity<StaffAttendanceDTO> mobileCheckIn(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @RequestBody MobileAttendanceRequest request) {
+        Long effectiveSchoolId = pathSchoolId != null ? pathSchoolId : paramSchoolId;
+        return ResponseEntity.ok(attendanceService.markMobileAttendance(effectiveSchoolId, request));
+    }
+
+    @GetMapping("/location-config")
+    @PermissionRequired("staff_hr.staff_attendance.view")
+    public ResponseEntity<Map<String, Object>> getLocationConfig(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId) {
+        Long effectiveSchoolId = pathSchoolId != null ? pathSchoolId : paramSchoolId;
+        return ResponseEntity.ok(attendanceService.getLocationConfig(effectiveSchoolId));
+    }
+
+    @PutMapping("/location-config")
+    @PermissionRequired("staff_hr.staff_attendance.view")
+    public ResponseEntity<Map<String, Object>> updateLocationConfig(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @RequestBody Map<String, Object> body) {
+        Long effectiveSchoolId = pathSchoolId != null ? pathSchoolId : paramSchoolId;
+        Double lat = body.get("latitude") != null ? Double.valueOf(body.get("latitude").toString()) : null;
+        Double lon = body.get("longitude") != null ? Double.valueOf(body.get("longitude").toString()) : null;
+        Integer radius = body.get("radiusMeters") != null ? Integer.valueOf(body.get("radiusMeters").toString()) : 200;
+        return ResponseEntity.ok(attendanceService.updateLocationConfig(effectiveSchoolId, lat, lon, radius));
+    }
+
+    @GetMapping("/audit-logs")
+    @PermissionRequired("staff_hr.staff_attendance.view")
+    public ResponseEntity<List<StaffAttendanceAuditLog>> getAuditLogs(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        Long effectiveSchoolId = pathSchoolId != null ? pathSchoolId : paramSchoolId;
+        return ResponseEntity.ok(attendanceService.getAuditLogs(effectiveSchoolId, date));
     }
 }

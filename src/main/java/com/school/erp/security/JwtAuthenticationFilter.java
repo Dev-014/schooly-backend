@@ -25,11 +25,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtUtil jwtUtil;
     private final ObjectMapper objectMapper;
     private final org.springframework.beans.factory.ObjectProvider<com.school.erp.service.superadmin.SchoolService> schoolServiceProvider;
+    private final org.springframework.beans.factory.ObjectProvider<com.school.erp.repository.auth.UserRepository> userRepositoryProvider;
 
-    public JwtAuthenticationFilter(JwtUtil jwtUtil, ObjectMapper objectMapper, org.springframework.beans.factory.ObjectProvider<com.school.erp.service.superadmin.SchoolService> schoolServiceProvider) {
+    public JwtAuthenticationFilter(
+            JwtUtil jwtUtil,
+            ObjectMapper objectMapper,
+            org.springframework.beans.factory.ObjectProvider<com.school.erp.service.superadmin.SchoolService> schoolServiceProvider,
+            org.springframework.beans.factory.ObjectProvider<com.school.erp.repository.auth.UserRepository> userRepositoryProvider
+    ) {
         this.jwtUtil = jwtUtil;
         this.objectMapper = objectMapper;
         this.schoolServiceProvider = schoolServiceProvider;
+        this.userRepositoryProvider = userRepositoryProvider;
     }
 
     @Override
@@ -58,6 +65,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             String token = header.substring(7);
             AuthenticatedUser authenticatedUser = jwtUtil.parseAccessToken(token);
+
+            if (authenticatedUser.userId() != null) {
+                com.school.erp.repository.auth.UserRepository userRepo = userRepositoryProvider.getIfAvailable();
+                if (userRepo != null) {
+                    var userOpt = userRepo.findById(authenticatedUser.userId());
+                    if (userOpt.isPresent() && userOpt.get().getStatus() != null && !"ACTIVE".equalsIgnoreCase(userOpt.get().getStatus())) {
+                        throw new UnauthorizedException("User account is inactive");
+                    }
+                }
+            }
 
             if (authenticatedUser.schoolId() != null) {
                 com.school.erp.service.superadmin.SchoolService schoolService = schoolServiceProvider.getIfAvailable();

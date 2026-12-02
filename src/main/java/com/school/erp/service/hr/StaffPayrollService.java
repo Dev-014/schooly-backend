@@ -1,12 +1,15 @@
 package com.school.erp.service.hr;
 
 import com.school.erp.dto.hr.*;
+import com.school.erp.entity.auth.User;
 import com.school.erp.entity.hr.*;
 import com.school.erp.entity.notification.NotificationPriority;
 import com.school.erp.entity.notification.NotificationType;
 import com.school.erp.entity.superadmin.School;
+import com.school.erp.repository.auth.UserRepository;
 import com.school.erp.repository.hr.*;
 import com.school.erp.repository.superadmin.SchoolRepository;
+import com.school.erp.security.AuthContextHolder;
 import com.school.erp.service.notification.NotificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +19,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.Month;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +37,11 @@ public class StaffPayrollService {
     private final StaffAdvanceRepository staffAdvanceRepository;
     private final StaffRepository staffRepository;
     private final SchoolRepository schoolRepository;
+    private final StaffAttendanceRepository staffAttendanceRepository;
+    private final StaffLeaveRepository staffLeaveRepository;
+    private final SchoolLeaveTypeRepository schoolLeaveTypeRepository;
+    private final StaffPayrollAuditLogRepository payrollAuditLogRepository;
+    private final UserRepository userRepository;
 
     @Autowired(required = false)
     private NotificationService notificationService;
@@ -93,82 +104,204 @@ public class StaffPayrollService {
         return mapToDTO(saved);
     }
 
+    private int resolveMonthNumber(String monthName) {
+        if (monthName == null || monthName.isBlank()) return LocalDate.now().getMonthValue();
+        try {
+            return Month.valueOf(monthName.trim().toUpperCase()).getValue();
+        } catch (Exception e) {
+            for (Month m : Month.values()) {
+                if (m.name().startsWith(monthName.trim().toUpperCase())) return m.getValue();
+            }
+            return LocalDate.now().getMonthValue();
+        }
+    }
+
+    private StaffPayroll computePayrollEntity(School school, Staff staff, String payrollMonth, Integer payrollYear,
+                                            List<StaffLeave> schoolLeaves, Map<Long, SchoolLeaveType> leaveTypeMap,
+                                            StaffPayroll existing) {
+        int monthNum = resolveMonthNumber(payrollMonth);
+        int yearNum = payrollYear != null ? payrollYear : LocalDate.now().getYear();
+        YearMonth ym = YearMonth.of(yearNum, monthNum);
+        LocalDate start = ym.atDay(1);
+        LocalDate end = ym.atEndOfMonth();
+        int workingDays = ym.lengthOfMonth();
+
+        StaffPayrollDetails details = staffPayrollDetailsRepository.findByStaffId(staff.getId());
+        BigDecimal basic;
+        BigDecimal hra = BigDecimal.ZERO;
+        BigDecimal da = BigDecimal.ZERO;
+        BigDecimal ta = BigDecimal.ZERO;
+        BigDecimal special = BigDecimal.ZERO;
+        BigDecimal pf = BigDecimal.ZERO;
+        BigDecimal tds = BigDecimal.ZERO;
+        BigDecimal esic = BigDecimal.ZERO;
+        BigDecimal otherDed = BigDecimal.ZERO;
+
+        if (details != null && details.getBasicSalary() != null) {
+            basic = details.getBasicSalary();
+            hra = details.getHra() != null ? details.getHra() : BigDecimal.ZERO;
+            da = details.getDa() != null ? details.getDa() : BigDecimal.ZERO;
+            ta = details.getTa() != null ? details.getTa() : BigDecimal.ZERO;
+            special = details.getSpecialAllowance() != null ? details.getSpecialAllowance() : BigDecimal.ZERO;
+            pf = details.getPf() != null ? details.getPf() : BigDecimal.ZERO;
+            tds = details.getTds() != null ? details.getTds() : BigDecimal.ZERO;
+            esic = details.getEsic() != null ? details.getEsic() : BigDecimal.ZERO;
+            otherDed = details.getOtherDeductions() != null ? details.getOtherDeductions() : BigDecimal.ZERO;
+        } else {
+            basic = staff.getSalary() != null ? staff.getSalary() : BigDecimal.ZERO;
+        }
+
+        BigDecimal grossEarnings = basic.add(hra).add(da).add(ta).add(special);
+
+        // Integrate Attendance (Absent & Half-day)
+        List<StaffAttendance> attRecords = staffAttendanceRepository.findByStaffIdAndAttendanceDateBetween(staff.getId(), start, end);
+        BigDecimal absentDays = BigDecimal.ZERO;
+        for (StaffAttendance att : attRecords) {
+            if ("ABSENT".equalsIgnoreCase(att.getStatus())) {
+                absentDays = absentDays.add(BigDecimal.ONE);
+            } else if ("HALF_DAY".equalsIgnoreCase(att.getStatus())) {
+                absentDays = absentDays.add(new BigDecimal("0.5"));
+            }
+        }
+
+        // Integrate Approved Unpaid Leaves within the month
+        BigDecimal unpaidLeaveDays = BigDecimal.ZERO;
+        for (StaffLeave lv : schoolLeaves) {
+            if (lv.getStaff() == null || !lv.getStaff().getId().equals(staff.getId())) continue;
+            if (!"APPROVED".equalsIgnoreCase(lv.getStatus())) continue;
+            SchoolLeaveType lt = leaveTypeMap.get(lv.getLeaveTypeId());
+            boolean isUnpaid = Boolean.TRUE.equals(lv.getIsUnpaid()) || (lt != null && Boolean.FALSE.equals(lt.getIsPaid()));
+            if (!isUnpaid || lv.getStartDate() == null || lv.getEndDate() == null) continue;
+            LocalDate ovStart = lv.getStartDate().isBefore(start) ? start : lv.getStartDate();
+            LocalDate ovEnd = lv.getEndDate().isAfter(end) ? end : lv.getEndDate();
+            if (!ovEnd.isBefore(ovStart)) {
+                long overlap = java.time.temporal.ChronoUnit.DAYS.between(ovStart, ovEnd) + 1;
+                unpaidLeaveDays = unpaidLeaveDays.add(BigDecimal.valueOf(overlap));
+            }
+        }
+
+        BigDecimal totalDeductibleDays = absentDays.add(unpaidLeaveDays).min(BigDecimal.valueOf(workingDays));
+        BigDecimal payableDays = BigDecimal.valueOf(workingDays).subtract(totalDeductibleDays).max(BigDecimal.ZERO);
+        BigDecimal perDay = workingDays > 0
+                ? grossEarnings.divide(BigDecimal.valueOf(workingDays), 4, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+        BigDecimal leaveDeduction = perDay.multiply(totalDeductibleDays).setScale(2, RoundingMode.HALF_UP);
+
+        // Unsettled salary advances for this month
+        String ymPrefix = String.format("%04d-%02d", yearNum, monthNum);
+        BigDecimal advanceDeduction = staffAdvanceRepository.findByStaffId(staff.getId()).stream()
+                .filter(a -> !"SETTLED".equalsIgnoreCase(a.getStatus()))
+                .filter(a -> a.getAdvanceDate() != null && a.getAdvanceDate().toString().startsWith(ymPrefix))
+                .map(a -> a.getAmount() != null ? a.getAmount().subtract(a.getRecoveredAmount() != null ? a.getRecoveredAmount() : BigDecimal.ZERO) : BigDecimal.ZERO)
+                .filter(amt -> amt.compareTo(BigDecimal.ZERO) > 0)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal statutoryDeductions = pf.add(tds).add(esic).add(otherDed);
+        BigDecimal totalDeductions = statutoryDeductions.add(leaveDeduction).add(advanceDeduction);
+        BigDecimal net = grossEarnings.subtract(totalDeductions).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+
+        StaffPayroll payroll = existing != null ? existing : new StaffPayroll();
+        payroll.setSchool(school);
+        payroll.setStaff(staff);
+        payroll.setPayrollMonth(payrollMonth);
+        payroll.setPayrollYear(yearNum);
+        payroll.setBasicSalary(basic);
+        payroll.setHra(hra);
+        payroll.setDa(da);
+        payroll.setTa(ta);
+        payroll.setSpecialAllowance(special);
+        payroll.setPf(pf);
+        payroll.setTds(tds);
+        payroll.setEsic(esic);
+        payroll.setOtherDeductions(otherDed);
+        payroll.setWorkingDays(workingDays);
+        payroll.setPayableDays(payableDays);
+        payroll.setAbsentDays(absentDays);
+        payroll.setUnpaidLeaveDays(unpaidLeaveDays);
+        payroll.setLeaveDeduction(leaveDeduction);
+        payroll.setAdvanceDeduction(advanceDeduction);
+        payroll.setTotalEarnings(grossEarnings);
+        payroll.setTotalDeductions(totalDeductions);
+        payroll.setNetPayableSalary(net);
+        if (payroll.getStatus() == null) {
+            payroll.setStatus("PENDING");
+        }
+        return payroll;
+    }
+
+    @Transactional(readOnly = true)
+    public List<StaffPayrollDTO> previewBatchPayroll(Long schoolId, String payrollMonth, Integer payrollYear) {
+        School school = schoolRepository.findById(schoolId)
+                .orElseThrow(() -> new RuntimeException("School not found"));
+        List<Staff> activeStaff = staffRepository.findBySchoolId(schoolId).stream()
+                .filter(s -> !"INACTIVE".equalsIgnoreCase(s.getStatus()))
+                .toList();
+        List<StaffLeave> schoolLeaves = staffLeaveRepository.findBySchoolId(schoolId);
+        Map<Long, SchoolLeaveType> leaveTypeMap = schoolLeaveTypeRepository.findBySchoolId(schoolId).stream()
+                .collect(Collectors.toMap(SchoolLeaveType::getId, lt -> lt, (a, b) -> a));
+
+        List<StaffPayrollDTO> preview = new ArrayList<>();
+        for (Staff staff : activeStaff) {
+            StaffPayroll existing = staffPayrollRepository
+                    .findByStaffIdAndPayrollMonthAndPayrollYear(staff.getId(), payrollMonth, payrollYear)
+                    .orElse(null);
+            StaffPayroll computed = computePayrollEntity(school, staff, payrollMonth, payrollYear, schoolLeaves, leaveTypeMap, existing);
+            preview.add(mapToDTO(computed));
+        }
+        return preview;
+    }
+
     @Transactional
     public List<StaffPayrollDTO> generateBatchPayroll(Long schoolId, String payrollMonth, Integer payrollYear) {
         School school = schoolRepository.findById(schoolId)
                 .orElseThrow(() -> new RuntimeException("School not found"));
 
-        List<Staff> staffList = staffRepository.findBySchoolId(schoolId);
+        List<Staff> staffList = staffRepository.findBySchoolId(schoolId).stream()
+                .filter(s -> !"INACTIVE".equalsIgnoreCase(s.getStatus()))
+                .toList();
+        List<StaffLeave> schoolLeaves = staffLeaveRepository.findBySchoolId(schoolId);
+        Map<Long, SchoolLeaveType> leaveTypeMap = schoolLeaveTypeRepository.findBySchoolId(schoolId).stream()
+                .collect(Collectors.toMap(SchoolLeaveType::getId, lt -> lt, (a, b) -> a));
         List<StaffPayrollDTO> result = new ArrayList<>();
 
         for (Staff staff : staffList) {
-            StaffPayrollDetails details = staffPayrollDetailsRepository.findByStaffId(staff.getId());
-
-            BigDecimal basic;
-            BigDecimal totalEarnings;
-            BigDecimal totalDeductions;
-
-            if (details != null && details.getBasicSalary() != null) {
-                basic = details.getBasicSalary();
-                BigDecimal hra = details.getHra() != null ? details.getHra() : BigDecimal.ZERO;
-                BigDecimal da = details.getDa() != null ? details.getDa() : BigDecimal.ZERO;
-                BigDecimal ta = details.getTa() != null ? details.getTa() : BigDecimal.ZERO;
-                BigDecimal special = details.getSpecialAllowance() != null ? details.getSpecialAllowance() : BigDecimal.ZERO;
-                totalEarnings = basic.add(hra).add(da).add(ta).add(special);
-
-                BigDecimal pf = details.getPf() != null ? details.getPf() : BigDecimal.ZERO;
-                BigDecimal tds = details.getTds() != null ? details.getTds() : BigDecimal.ZERO;
-                BigDecimal esic = details.getEsic() != null ? details.getEsic() : BigDecimal.ZERO;
-                BigDecimal otherDed = details.getOtherDeductions() != null ? details.getOtherDeductions() : BigDecimal.ZERO;
-                totalDeductions = pf.add(tds).add(esic).add(otherDed);
-            } else {
-                basic = staff.getSalary() != null ? staff.getSalary() : BigDecimal.valueOf(3000);
-                BigDecimal allowance = basic.multiply(BigDecimal.valueOf(0.15)).setScale(2, RoundingMode.HALF_UP);
-                BigDecimal deduction = basic.multiply(BigDecimal.valueOf(0.08)).setScale(2, RoundingMode.HALF_UP);
-                totalEarnings = basic.add(allowance);
-                totalDeductions = deduction;
-            }
-
-            BigDecimal net = totalEarnings.subtract(totalDeductions);
-
-            StaffPayroll payroll = staffPayrollRepository
+            StaffPayroll existing = staffPayrollRepository
                     .findByStaffIdAndPayrollMonthAndPayrollYear(staff.getId(), payrollMonth, payrollYear)
-                    .orElse(new StaffPayroll());
-
-            payroll.setSchool(school);
-            payroll.setStaff(staff);
-            payroll.setPayrollMonth(payrollMonth);
-            payroll.setPayrollYear(payrollYear);
-            payroll.setBasicSalary(basic);
-            payroll.setTotalEarnings(totalEarnings);
-            payroll.setTotalDeductions(totalDeductions);
-            payroll.setNetPayableSalary(net);
-            if (payroll.getStatus() == null) {
-                payroll.setStatus("PENDING");
+                    .orElse(null);
+            if (existing != null && ("PAID".equalsIgnoreCase(existing.getStatus()) || "FINALIZED".equalsIgnoreCase(existing.getStatus()))) {
+                result.add(mapToDTO(existing));
+                continue;
             }
 
+            StaffPayroll payroll = computePayrollEntity(school, staff, payrollMonth, payrollYear, schoolLeaves, leaveTypeMap, existing);
+            payroll.setStatus("PENDING");
+            payroll.setIsReversed(false);
             StaffPayroll saved = staffPayrollRepository.save(payroll);
+            recordAudit(schoolId, saved, "GENERATED", null, "PENDING", "Batch payroll generated");
             result.add(mapToDTO(saved));
 
             if (notificationService != null) {
-                notificationService.notifyStaffMember(
-                        schoolId,
-                        staff,
-                        NotificationType.PAYROLL_GENERATED,
-                        NotificationPriority.MEDIUM,
-                        "Payslip Generated (" + payrollMonth + " " + payrollYear + ")",
-                        "Your payroll for " + payrollMonth + " " + payrollYear + " (Net Payable: " + net + ") has been generated.",
-                        "/hr/payroll",
-                        "View Payslip",
-                        "STAFF_PAYROLL",
-                        String.valueOf(saved.getId()),
-                        Map.of(
-                                "payrollId", saved.getId(),
-                                "payrollMonth", payrollMonth,
-                                "payrollYear", payrollYear,
-                                "netPayableSalary", net
-                        )
-                );
+                try {
+                    notificationService.notifyStaffMember(
+                            schoolId,
+                            staff,
+                            NotificationType.PAYROLL_GENERATED,
+                            NotificationPriority.MEDIUM,
+                            "Payslip Generated (" + payrollMonth + " " + payrollYear + ")",
+                            "Your payroll for " + payrollMonth + " " + payrollYear + " (Net Payable: " + saved.getNetPayableSalary() + ") has been generated.",
+                            "/hr/payroll",
+                            "View Payslip",
+                            "STAFF_PAYROLL",
+                            String.valueOf(saved.getId()),
+                            Map.of(
+                                    "payrollId", saved.getId(),
+                                    "payrollMonth", payrollMonth,
+                                    "payrollYear", payrollYear,
+                                    "netPayableSalary", saved.getNetPayableSalary()
+                            )
+                    );
+                } catch (Exception ignored) {
+                }
             }
         }
 
@@ -284,14 +417,31 @@ public class StaffPayrollService {
                 .filter(p -> p.getSchool().getId().equals(schoolId))
                 .orElseThrow(() -> new RuntimeException("Payroll record not found"));
 
-        payroll.setStatus(status != null ? status.toUpperCase() : "PENDING");
+        String prevStatus = payroll.getStatus();
+        String nextStatus = status != null ? status.toUpperCase() : "PENDING";
+
+        if ("PAID".equalsIgnoreCase(prevStatus) && "PAID".equalsIgnoreCase(nextStatus)) {
+            throw new IllegalStateException("Salary has already been disbursed for this payroll period.");
+        }
+        if ("PAID".equalsIgnoreCase(nextStatus) && !"FINALIZED".equalsIgnoreCase(prevStatus)) {
+            throw new IllegalStateException("Payroll must be FINALIZED before payment disbursement.");
+        }
+
+        Long actorId = AuthContextHolder.get() != null ? AuthContextHolder.get().userId() : null;
+        if ("FINALIZED".equalsIgnoreCase(nextStatus)) {
+            payroll.setFinalizedAt(LocalDateTime.now());
+            payroll.setFinalizedBy(actorId);
+        }
+
+        payroll.setStatus(nextStatus);
         if (paymentDate != null) {
             payroll.setPaymentDate(paymentDate);
-        } else if ("PAID".equalsIgnoreCase(status) && payroll.getPaymentDate() == null) {
+        } else if ("PAID".equalsIgnoreCase(nextStatus) && payroll.getPaymentDate() == null) {
             payroll.setPaymentDate(LocalDate.now());
         }
 
         StaffPayroll saved = staffPayrollRepository.save(payroll);
+        recordAudit(schoolId, saved, nextStatus, prevStatus, nextStatus, "Status updated to " + nextStatus);
 
         if (notificationService != null && "PAID".equalsIgnoreCase(saved.getStatus()) && saved.getStaff() != null) {
             notificationService.notifyStaffMember(
@@ -388,21 +538,113 @@ public class StaffPayrollService {
 
     @Transactional
     public List<StaffPayrollDTO> rollbackPayrolls(Long schoolId, List<Long> payrollIds) {
+        return rollbackPayrolls(schoolId, payrollIds, "Controlled payroll reversal");
+    }
+
+    @Transactional
+    public List<StaffPayrollDTO> rollbackPayrolls(Long schoolId, List<Long> payrollIds, String reason) {
         List<StaffPayrollDTO> rolledBack = new java.util.ArrayList<>();
         if (payrollIds == null || payrollIds.isEmpty()) {
             return rolledBack;
         }
+        Long actorId = AuthContextHolder.get() != null ? AuthContextHolder.get().userId() : null;
         for (Long id : payrollIds) {
             StaffPayroll payroll = staffPayrollRepository.findById(id)
                     .filter(p -> p.getSchool().getId().equals(schoolId))
                     .orElse(null);
             if (payroll != null) {
-                payroll.setStatus("ROLLED_BACK");
-                payroll.setPaymentDate(null);
-                rolledBack.add(mapToDTO(staffPayrollRepository.save(payroll)));
+                String prev = payroll.getStatus();
+                payroll.setStatus("REVERSED");
+                payroll.setIsReversed(true);
+                payroll.setReversedAt(LocalDateTime.now());
+                payroll.setReversedBy(actorId);
+                payroll.setReversalReason(reason != null && !reason.isBlank() ? reason : "Controlled payroll reversal");
+                StaffPayroll saved = staffPayrollRepository.save(payroll);
+                recordAudit(schoolId, saved, "REVERSED", prev, "REVERSED", payroll.getReversalReason());
+                rolledBack.add(mapToDTO(saved));
             }
         }
         return rolledBack;
+    }
+
+    private Staff resolveCurrentStaff(Long schoolId, Long userId) {
+        if (userId == null) return null;
+        return staffRepository.findBySchoolIdAndUserId(schoolId, userId)
+                .or(() -> staffRepository.findByUserId(userId).filter(s -> s.getSchool() != null && s.getSchool().getId().equals(schoolId)))
+                .or(() -> userRepository.findById(userId).flatMap(user ->
+                        staffRepository.findBySchoolId(schoolId).stream()
+                                .filter(s -> (user.getEmail() != null && s.getEmail() != null && s.getEmail().equalsIgnoreCase(user.getEmail()))
+                                        || (user.getPhone() != null && s.getPhone() != null && s.getPhone().equals(user.getPhone())))
+                                .findFirst()
+                ))
+                .orElse(null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<StaffPayrollDTO> getMyPayrolls(Long schoolId) {
+        var ctx = AuthContextHolder.get();
+        if (ctx == null || ctx.userId() == null) {
+            throw new IllegalStateException("Authenticated user required");
+        }
+        Staff staff = resolveCurrentStaff(schoolId, ctx.userId());
+        if (staff == null) {
+            return List.of();
+        }
+
+        return staffPayrollRepository.findByStaffId(staff.getId()).stream()
+                .filter(p -> "FINALIZED".equalsIgnoreCase(p.getStatus()) || "PAID".equalsIgnoreCase(p.getStatus()))
+                .filter(p -> !Boolean.TRUE.equals(p.getIsReversed()))
+                .map(this::mapToDTO)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
+    public StaffPayslipDTO getMyPayslip(Long schoolId, Long payrollId) {
+        var ctx = AuthContextHolder.get();
+        if (ctx == null || ctx.userId() == null) {
+            throw new IllegalStateException("Authenticated user required");
+        }
+        Staff staff = resolveCurrentStaff(schoolId, ctx.userId());
+        if (staff == null) {
+            throw new IllegalArgumentException("You are not authorized to access this payslip.");
+        }
+
+        StaffPayroll payroll = staffPayrollRepository.findById(payrollId)
+                .filter(p -> p.getSchool().getId().equals(schoolId))
+                .orElseThrow(() -> new RuntimeException("Payroll record not found"));
+
+        if (!payroll.getStaff().getId().equals(staff.getId())) {
+            throw new IllegalArgumentException("You are not authorized to access another staff member's payslip.");
+        }
+        if (!"FINALIZED".equalsIgnoreCase(payroll.getStatus()) && !"PAID".equalsIgnoreCase(payroll.getStatus())) {
+            throw new IllegalStateException("Only finalized or paid payslips are available for download.");
+        }
+        return getPayslip(schoolId, payrollId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<StaffPayrollAuditLog> getAuditLogs(Long schoolId) {
+        return payrollAuditLogRepository.findBySchoolIdOrderByCreatedAtDesc(schoolId);
+    }
+
+    private void recordAudit(Long schoolId, StaffPayroll payroll, String action, String prevStatus, String newStatus, String reason) {
+        Long actorId = AuthContextHolder.get() != null ? AuthContextHolder.get().userId() : null;
+        String actorName = actorId != null
+                ? userRepository.findById(actorId).map(User::getName).orElse("User #" + actorId)
+                : "System";
+        StaffPayrollAuditLog log = new StaffPayrollAuditLog();
+        log.setSchoolId(schoolId);
+        log.setPayrollId(payroll.getId());
+        log.setStaffId(payroll.getStaff().getId());
+        log.setAction(action);
+        log.setPreviousStatus(prevStatus);
+        log.setNewStatus(newStatus);
+        log.setNetAmount(payroll.getNetPayableSalary());
+        log.setActorUserId(actorId);
+        log.setActorName(actorName);
+        log.setReason(reason);
+        log.setCreatedAt(LocalDateTime.now());
+        payrollAuditLogRepository.save(log);
     }
 
     private StaffPayrollDTO mapToDTO(StaffPayroll payroll) {
@@ -421,6 +663,22 @@ public class StaffPayrollService {
         dto.setNetPayableSalary(payroll.getNetPayableSalary());
         dto.setStatus(payroll.getStatus());
         dto.setPaymentDate(payroll.getPaymentDate());
+        dto.setWorkingDays(payroll.getWorkingDays());
+        dto.setPayableDays(payroll.getPayableDays());
+        dto.setAbsentDays(payroll.getAbsentDays());
+        dto.setUnpaidLeaveDays(payroll.getUnpaidLeaveDays());
+        dto.setLeaveDeduction(payroll.getLeaveDeduction());
+        dto.setAdvanceDeduction(payroll.getAdvanceDeduction());
+        dto.setHra(payroll.getHra());
+        dto.setDa(payroll.getDa());
+        dto.setTa(payroll.getTa());
+        dto.setSpecialAllowance(payroll.getSpecialAllowance());
+        dto.setPf(payroll.getPf());
+        dto.setTds(payroll.getTds());
+        dto.setEsic(payroll.getEsic());
+        dto.setOtherDeductions(payroll.getOtherDeductions());
+        dto.setIsReversed(payroll.getIsReversed());
+        dto.setReversalReason(payroll.getReversalReason());
         return dto;
     }
 

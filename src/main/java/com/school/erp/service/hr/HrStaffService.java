@@ -29,10 +29,17 @@ import com.school.erp.entity.hr.StaffBankAccount;
 import com.school.erp.entity.hr.StaffDocument;
 import com.school.erp.repository.hr.StaffBankAccountRepository;
 import com.school.erp.repository.hr.StaffDocumentRepository;
+import com.school.erp.dto.hr.DeactivateStaffRequest;
 import com.school.erp.dto.hr.StaffBankAccountDTO;
 import com.school.erp.dto.hr.StaffBankAccountRequest;
 import com.school.erp.dto.hr.StaffDocumentDTO;
 import com.school.erp.dto.hr.StaffDocumentRequest;
+import com.school.erp.dto.hr.StaffPayrollDetailsDTO;
+import com.school.erp.entity.hr.StaffPayrollDetails;
+import com.school.erp.repository.auth.AuthSessionRepository;
+import com.school.erp.repository.auth.UserRoleMappingRepository;
+import com.school.erp.repository.hr.StaffPayrollDetailsRepository;
+import com.school.erp.security.AuthContextHolder;
 import lombok.RequiredArgsConstructor;
 import java.util.stream.Collectors;
 import java.time.LocalDateTime;
@@ -58,6 +65,9 @@ public class HrStaffService {
     private final StaffBankAccountRepository staffBankAccountRepository;
     private final ClassTeacherAssignmentRepository classTeacherAssignmentRepository;
     private final TimetableEntryRepository timetableEntryRepository;
+    private final StaffPayrollDetailsRepository staffPayrollDetailsRepository;
+    private final UserRoleMappingRepository userRoleMappingRepository;
+    private final AuthSessionRepository authSessionRepository;
 
     public List<Staff> getStaffBySchool(Long schoolId) {
         return staffRepository.findBySchoolId(schoolId);
@@ -492,5 +502,119 @@ public class HrStaffService {
                 .ifscCode(saved.getIfscCode())
                 .branchName(saved.getBranchName())
                 .build();
+    }
+
+    @Transactional(readOnly = true)
+    public StaffPayrollDetailsDTO getStaffPayrollDetails(Long schoolId, Long staffId) {
+        Staff staff = getStaffById(schoolId, staffId);
+        StaffPayrollDetails details = staffPayrollDetailsRepository.findByStaffId(staff.getId());
+        if (details == null) {
+            return StaffPayrollDetailsDTO.builder()
+                    .staffId(staff.getId())
+                    .basicSalary(staff.getSalary())
+                    .build();
+        }
+        return StaffPayrollDetailsDTO.builder()
+                .id(details.getId())
+                .staffId(staff.getId())
+                .basicSalary(details.getBasicSalary())
+                .hra(details.getHra())
+                .ta(details.getTa())
+                .da(details.getDa())
+                .specialAllowance(details.getSpecialAllowance())
+                .pf(details.getPf())
+                .epfNumber(details.getEpfNumber())
+                .tds(details.getTds())
+                .esic(details.getEsic())
+                .otherDeductions(details.getOtherDeductions())
+                .build();
+    }
+
+    @Transactional
+    public StaffPayrollDetailsDTO updateStaffPayrollDetails(Long schoolId, Long staffId, StaffPayrollDetailsDTO request) {
+        Staff staff = getStaffById(schoolId, staffId);
+        StaffPayrollDetails details = staffPayrollDetailsRepository.findByStaffId(staff.getId());
+        if (details == null) {
+            details = new StaffPayrollDetails();
+            details.setStaff(staff);
+        }
+        details.setBasicSalary(request.getBasicSalary());
+        details.setHra(request.getHra());
+        details.setTa(request.getTa());
+        details.setDa(request.getDa());
+        details.setSpecialAllowance(request.getSpecialAllowance());
+        details.setPf(request.getPf());
+        details.setEpfNumber(request.getEpfNumber());
+        details.setTds(request.getTds());
+        details.setEsic(request.getEsic());
+        details.setOtherDeductions(request.getOtherDeductions());
+
+        if (request.getBasicSalary() != null) {
+            staff.setSalary(request.getBasicSalary());
+            staffRepository.save(staff);
+        }
+
+        StaffPayrollDetails saved = staffPayrollDetailsRepository.save(details);
+        return StaffPayrollDetailsDTO.builder()
+                .id(saved.getId())
+                .staffId(staff.getId())
+                .basicSalary(saved.getBasicSalary())
+                .hra(saved.getHra())
+                .ta(saved.getTa())
+                .da(saved.getDa())
+                .specialAllowance(saved.getSpecialAllowance())
+                .pf(saved.getPf())
+                .epfNumber(saved.getEpfNumber())
+                .tds(saved.getTds())
+                .esic(saved.getEsic())
+                .otherDeductions(saved.getOtherDeductions())
+                .build();
+    }
+
+    @Transactional
+    public Staff deactivateStaff(Long schoolId, Long staffId, DeactivateStaffRequest request) {
+        Staff staff = getStaffById(schoolId, staffId);
+        staff.setStatus("INACTIVE");
+        staff.setInactiveDate(request != null && request.getInactiveDate() != null ? request.getInactiveDate() : java.time.LocalDate.now());
+        staff.setInactiveReason(request != null ? request.getReason() : null);
+        staff.setInactiveRemarks(request != null ? request.getRemarks() : null);
+        Long actorUserId = AuthContextHolder.get() != null ? AuthContextHolder.get().userId() : null;
+        staff.setDeactivatedBy(actorUserId);
+        staff.setDeactivatedAt(LocalDateTime.now());
+        Staff saved = staffRepository.save(staff);
+
+        if (staff.getUserId() != null) {
+            authSessionRepository.deleteByUserId(staff.getUserId());
+            userRoleMappingRepository.findBySchoolIdAndUserIdAndIsActiveTrue(schoolId, staff.getUserId())
+                    .forEach(m -> {
+                        m.setActive(false);
+                        userRoleMappingRepository.save(m);
+                    });
+            userRepository.findById(staff.getUserId()).ifPresent(u -> {
+                u.setStatus("INACTIVE");
+                userRepository.save(u);
+            });
+        }
+        return saved;
+    }
+
+    @Transactional
+    public Staff reactivateStaff(Long schoolId, Long staffId) {
+        Staff staff = getStaffById(schoolId, staffId);
+        staff.setStatus("ACTIVE");
+        Staff saved = staffRepository.save(staff);
+
+        if (staff.getUserId() != null) {
+            userRepository.findById(staff.getUserId()).ifPresent(u -> {
+                u.setStatus("ACTIVE");
+                userRepository.save(u);
+            });
+            userRoleMappingRepository.findBySchoolIdAndUserId(schoolId, staff.getUserId())
+                    .forEach(m -> {
+                        m.setActive(true);
+                        userRoleMappingRepository.save(m);
+                    });
+        }
+        return saved;
     }
 }
