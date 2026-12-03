@@ -367,10 +367,17 @@ public class FeeDueServiceImpl implements FeeDueService {
             throw new RuntimeException("Fee structure does not match the given class and academic year");
         }
 
-        List<Student> eligibleStudents = classStudents.stream()
+        List<Student> candidates = classStudents.stream()
                 .filter(s -> request.academicYearId().equals(s.getAcademicYearId()))
                 .filter(s -> "ACTIVE".equalsIgnoreCase(s.getStatus()))
-                .filter(s -> !feeDueRepository.existsByStudentIdAndFeeStructureIdAndIsAdHocFalse(s.getId(), request.feeStructureId()))
+                .collect(Collectors.toList());
+        java.util.Set<Long> alreadyGeneratedIds = candidates.isEmpty()
+                ? java.util.Collections.emptySet()
+                : new java.util.HashSet<>(feeDueRepository.findStudentIdsWithExistingNonAdHocDue(
+                        candidates.stream().map(Student::getId).collect(Collectors.toList()),
+                        request.feeStructureId()));
+        List<Student> eligibleStudents = candidates.stream()
+                .filter(s -> !alreadyGeneratedIds.contains(s.getId()))
                 .collect(Collectors.toList());
 
         BigDecimal perStudentTotal = BigDecimal.ZERO;
@@ -412,10 +419,17 @@ public class FeeDueServiceImpl implements FeeDueService {
             throw new RuntimeException("Fee structure does not match the given class and academic year");
         }
 
-        List<Student> eligibleStudents = classStudents.stream()
+        List<Student> candidates = classStudents.stream()
                 .filter(s -> request.academicYearId().equals(s.getAcademicYearId()))
                 .filter(s -> "ACTIVE".equalsIgnoreCase(s.getStatus()))
-                .filter(s -> !feeDueRepository.existsByStudentIdAndFeeStructureIdAndIsAdHocFalse(s.getId(), request.feeStructureId()))
+                .collect(Collectors.toList());
+        java.util.Set<Long> alreadyGeneratedIds = candidates.isEmpty()
+                ? java.util.Collections.emptySet()
+                : new java.util.HashSet<>(feeDueRepository.findStudentIdsWithExistingNonAdHocDue(
+                        candidates.stream().map(Student::getId).collect(Collectors.toList()),
+                        request.feeStructureId()));
+        List<Student> eligibleStudents = candidates.stream()
+                .filter(s -> !alreadyGeneratedIds.contains(s.getId()))
                 .collect(Collectors.toList());
 
         if (eligibleStudents.isEmpty()) {
@@ -452,25 +466,35 @@ public class FeeDueServiceImpl implements FeeDueService {
         FeeGenerationBatch savedBatch = feeGenerationBatchRepository.save(batch);
 
         if (notificationService != null) {
-            for (Student student : eligibleStudents) {
-                notificationService.notifyStudentAndParents(
-                        schoolId,
-                        student,
-                        NotificationType.FEE_INVOICE_GENERATED,
-                        NotificationPriority.MEDIUM,
-                        "Fee Invoice Generated (" + feeStructure.getSchoolClass().getName() + ")",
-                        "Fee dues totaling " + perStudentTotal + " have been generated for " + student.getName() + ".",
-                        "/finance/dues",
-                        "Pay Fees",
-                        "FEE_GENERATION_BATCH",
-                        String.valueOf(savedBatch.getId()),
-                        Map.of(
-                                "batchId", savedBatch.getId(),
-                                "studentId", student.getId(),
-                                "totalAmount", perStudentTotal
-                        )
-                );
-            }
+            final String className = feeStructure.getSchoolClass().getName();
+            final Long batchId = savedBatch.getId();
+            final BigDecimal studentTotal = perStudentTotal;
+            final List<Student> studentsToNotify = List.copyOf(eligibleStudents);
+            java.util.concurrent.CompletableFuture.runAsync(() -> {
+                for (Student student : studentsToNotify) {
+                    try {
+                        notificationService.notifyStudentAndParents(
+                                schoolId,
+                                student,
+                                NotificationType.FEE_INVOICE_GENERATED,
+                                NotificationPriority.MEDIUM,
+                                "Fee Invoice Generated (" + className + ")",
+                                "Fee dues totaling " + studentTotal + " have been generated for " + student.getName() + ".",
+                                "/finance/dues",
+                                "Pay Fees",
+                                "FEE_GENERATION_BATCH",
+                                String.valueOf(batchId),
+                                Map.of(
+                                        "batchId", batchId,
+                                        "studentId", student.getId(),
+                                        "totalAmount", studentTotal
+                                )
+                        );
+                    } catch (Exception ignored) {
+                        // Do not fail background notifications for individual students
+                    }
+                }
+            });
         }
     }
 

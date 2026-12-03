@@ -85,6 +85,57 @@ public class StudentService {
         this.roleSyncService = roleSyncService;
     }
 
+    public org.springframework.data.domain.Page<StudentResponse> getAllStudents(
+            Long schoolId, Long classId, Long sectionId, String search, org.springframework.data.domain.Pageable pageable) {
+        Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
+        entitlementService.enforceModuleAccess(effectiveSchoolId, "STUDENT_INFO");
+        String cleanSearch = (search != null && !search.trim().isEmpty()) ? search.trim() : null;
+        org.springframework.data.domain.Page<Student> page =
+                studentRepository.findBySchoolIdAndSearchAndClassIdAndSectionId(
+                        effectiveSchoolId, cleanSearch, classId, sectionId, pageable);
+        List<StudentResponse> content = toResponses(page.getContent());
+        return new org.springframework.data.domain.PageImpl<>(content, pageable, page.getTotalElements());
+    }
+
+    public String exportStudentsCsv(Long schoolId, Long classId, Long sectionId, String search) {
+        List<StudentResponse> students = getAllStudents(schoolId, classId, sectionId, search);
+        StringBuilder sb = new StringBuilder();
+        sb.append("admission_no,first_name,last_name,date_of_birth,gender,admission_date,class_name,section_name,")
+          .append("guardian_name,guardian_relation,guardian_phone,guardian_email,guardian_occupation,")
+          .append("roll_number,blood_group,religion,nationality,previous_school,address,permanent_address\n");
+        for (StudentResponse s : students) {
+            sb.append(csvCell(s.admissionNo())).append(',')
+              .append(csvCell(s.firstName())).append(',')
+              .append(csvCell(s.lastName())).append(',')
+              .append(csvCell(s.dateOfBirth() != null ? s.dateOfBirth().toString() : "")).append(',')
+              .append(csvCell(s.gender())).append(',')
+              .append(csvCell(s.admissionDate() != null ? s.admissionDate().toString() : "")).append(',')
+              .append(csvCell(s.className())).append(',')
+              .append(csvCell(s.sectionName())).append(',')
+              .append(csvCell(s.guardianName())).append(',')
+              .append(csvCell(s.guardianRelation())).append(',')
+              .append(csvCell(s.guardianPhone())).append(',')
+              .append(csvCell(s.guardianEmail())).append(',')
+              .append(csvCell(s.guardianOccupation())).append(',')
+              .append(csvCell(s.rollNumber())).append(',')
+              .append(csvCell(s.bloodGroup())).append(',')
+              .append(csvCell(s.religion())).append(',')
+              .append(csvCell(s.nationality())).append(',')
+              .append(csvCell(s.previousSchool())).append(',')
+              .append(csvCell(s.address())).append(',')
+              .append(csvCell("")).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static String csvCell(String value) {
+        if (value == null) return "";
+        if (value.contains(",") || value.contains("\"") || value.contains("\n") || value.contains("\r")) {
+            return "\"" + value.replace("\"", "\"\"") + "\"";
+        }
+        return value;
+    }
+
     public List<StudentResponse> getAllStudents(Long schoolId, Long classId, Long sectionId, String search) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
         entitlementService.enforceModuleAccess(effectiveSchoolId, "STUDENT_INFO");
@@ -110,9 +161,7 @@ public class StudentService {
             }).toList();
         }
 
-        return students.stream()
-                .map(this::toResponse)
-                .toList();
+        return toResponses(students);
     }
 
     public StudentResponse getStudentById(Long id, Long schoolId) {
@@ -372,6 +421,24 @@ public class StudentService {
         }
     }
 
+    private List<StudentResponse> toResponses(List<Student> students) {
+        if (students.isEmpty()) {
+            return List.of();
+        }
+        java.util.Set<Long> sectionIds = students.stream()
+                .map(Student::getSectionId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, String> sectionNames = new java.util.HashMap<>();
+        if (!sectionIds.isEmpty()) {
+            sectionRepository.findAllById(sectionIds)
+                    .forEach(sec -> sectionNames.put(sec.getId(), sec.getName()));
+        }
+        return students.stream()
+                .map(s -> toResponse(s, s.getSectionId() != null ? sectionNames.get(s.getSectionId()) : null))
+                .toList();
+    }
+
     private StudentResponse toResponse(Student student) {
         String sectionName = null;
         if (student.getSectionId() != null) {
@@ -379,6 +446,10 @@ public class StudentService {
                     .map(com.school.erp.entity.academic.Section::getName)
                     .orElse(null);
         }
+        return toResponse(student, sectionName);
+    }
+
+    private StudentResponse toResponse(Student student, String sectionName) {
         return new StudentResponse(
                 student.getId(),
                 student.getUserId(),

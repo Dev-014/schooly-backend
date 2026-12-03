@@ -115,9 +115,8 @@ class ExamAdmitCardServiceTest {
         when(authContextService.resolveSchoolId(4L)).thenReturn(4L);
         when(examSetupRepository.findByIdAndSchoolId(4L, 4L)).thenReturn(Optional.of(examSetup));
         when(studentRepository.findBySchoolId(4L)).thenReturn(List.of(student1, student2));
-        when(examAdmitCardRepository.findBySchoolIdAndExamSetupIdAndStudentId(4L, 4L, 16L)).thenReturn(Optional.empty());
-        when(examAdmitCardRepository.findBySchoolIdAndExamSetupIdAndStudentId(4L, 4L, 12L)).thenReturn(Optional.empty());
-        when(sectionRepository.findById(6L)).thenReturn(Optional.of(sectionA));
+        when(examAdmitCardRepository.findBySchoolIdAndExamSetupId(4L, 4L)).thenReturn(List.of());
+        when(sectionRepository.findAllById(any())).thenReturn(List.of(sectionA));
 
         ExamAdmitCard card1 = new ExamAdmitCard();
         card1.setId(1L);
@@ -140,7 +139,10 @@ class ExamAdmitCardServiceTest {
         assertNotNull(result);
         assertEquals(1, result.getTotalElements());
         assertEquals("Sohan Prajapat", result.getContent().get(0).getStudentName());
-        verify(examAdmitCardRepository, times(2)).save(any(ExamAdmitCard.class));
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<List<ExamAdmitCard>> captor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(examAdmitCardRepository).saveAll(captor.capture());
+        assertEquals(2, captor.getValue().size());
     }
 
     @Test
@@ -148,8 +150,8 @@ class ExamAdmitCardServiceTest {
         when(authContextService.resolveSchoolId(4L)).thenReturn(4L);
         when(examSetupRepository.findByIdAndSchoolId(4L, 4L)).thenReturn(Optional.of(examSetup));
         when(studentRepository.findBySchoolIdAndSchoolClassId(4L, 10L)).thenReturn(List.of(student1));
-        when(examAdmitCardRepository.findBySchoolIdAndExamSetupIdAndStudentId(4L, 4L, 16L)).thenReturn(Optional.empty());
-        when(sectionRepository.findById(6L)).thenReturn(Optional.of(sectionA));
+        when(examAdmitCardRepository.findBySchoolIdAndExamSetupId(4L, 4L)).thenReturn(List.of());
+        when(sectionRepository.findAllById(any())).thenReturn(List.of(sectionA));
 
         ExamAdmitCard card1 = new ExamAdmitCard();
         card1.setId(1L);
@@ -223,9 +225,9 @@ class ExamAdmitCardServiceTest {
         when(examSetupRepository.findByIdAndSchoolId(4L, 4L)).thenReturn(Optional.of(examSetup));
         when(studentRepository.findAllById(List.of(16L))).thenReturn(List.of(student1));
         when(schoolRepository.findById(4L)).thenReturn(Optional.of(school));
-        when(examAdmitCardRepository.findBySchoolIdAndExamSetupIdAndStudentId(4L, 4L, 16L)).thenReturn(Optional.empty());
-        when(sectionRepository.findById(6L)).thenReturn(Optional.of(sectionA));
-        when(examAdmitCardRepository.save(any(ExamAdmitCard.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(examAdmitCardRepository.findBySchoolIdAndExamSetupId(4L, 4L)).thenReturn(List.of());
+        when(sectionRepository.findAllById(any())).thenReturn(List.of(sectionA));
+        when(examAdmitCardRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
 
         GenerateAdmitCardRequest req = new GenerateAdmitCardRequest();
         req.setExamSetupId(4L);

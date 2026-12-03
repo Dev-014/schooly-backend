@@ -15,4 +15,5 @@ public interface StaffAttendanceRepository extends JpaRepository<StaffAttendance
     List<StaffAttendance> findByStaffIdAndAttendanceDateBetween(Long staffId, java.time.LocalDate startDate, java.time.LocalDate endDate);
     List<StaffAttendance> findBySchoolIdAndAttendanceDateBetween(Long schoolId, java.time.LocalDate startDate, java.time.LocalDate endDate);
     long countBySchoolIdAndAttendanceDateAndStatus(Long schoolId, java.time.LocalDate attendanceDate, String status);
+    long countBySchoolIdAndAttendanceDateAndStatusIn(Long schoolId, java.time.LocalDate attendanceDate, java.util.Collection<String> statuses);
 }

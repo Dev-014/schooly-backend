@@ -66,8 +66,8 @@ class DashboardServiceTest {
     void testGetKpisCalculatesAccurately() {
         when(studentRepository.countBySchoolId(1L)).thenReturn(500L);
         when(staffRepository.countBySchoolId(1L)).thenReturn(40L);
-        when(attendanceRepository.countBySchoolIdAndAttendanceDateAndStatus(eq(1L), any(), eq("PRESENT"))).thenReturn(470L);
-        when(staffAttendanceRepository.countBySchoolIdAndAttendanceDateAndStatus(eq(1L), any(), eq("PRESENT"))).thenReturn(38L);
+        when(attendanceRepository.countBySchoolIdAndAttendanceDateAndStatusIn(eq(1L), any(), any())).thenReturn(470L);
+        when(staffAttendanceRepository.countBySchoolIdAndAttendanceDateAndStatusIn(eq(1L), any(), any())).thenReturn(38L);
         when(paymentRepository.sumAmountBySchoolAndMonthAndYear(eq(1L), anyInt(), anyInt())).thenReturn(new BigDecimal("150000.00"));
         when(expenseRepository.sumAmountBySchoolAndMonthAndYear(eq(1L), anyInt(), anyInt())).thenReturn(new BigDecimal("45000.00"));
         when(incomeRepository.sumAmountBySchoolAndMonthAndYear(eq(1L), anyInt(), anyInt())).thenReturn(new BigDecimal("30000.00"));

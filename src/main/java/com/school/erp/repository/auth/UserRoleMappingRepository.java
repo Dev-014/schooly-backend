@@ -13,4 +13,7 @@ public interface UserRoleMappingRepository extends JpaRepository<UserRoleMapping
     List<UserRoleMapping> findBySchoolIdAndRoleIdAndIsActiveTrue(Long schoolId, String roleId);
     List<UserRoleMapping> findByUserIdAndIsActiveTrue(Long userId);
     List<UserRoleMapping> findBySchoolIdAndUserIdInAndIsActiveTrue(Long schoolId, List<Long> userIds);
+
+    @org.springframework.data.jpa.repository.Query("SELECT m.role.id, COUNT(m.id) FROM UserRoleMapping m WHERE m.schoolId = :schoolId AND m.isActive = true GROUP BY m.role.id")
+    List<Object[]> countActiveUsersByRoleForSchool(@org.springframework.data.repository.query.Param("schoolId") Long schoolId);
 }

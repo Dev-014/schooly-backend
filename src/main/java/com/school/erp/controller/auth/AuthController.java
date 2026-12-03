@@ -110,7 +110,9 @@ public class AuthController {
         String userAgent = httpServletRequest.getHeader("User-Agent");
         String deviceInfo = userAgent == null ? null : "{\"userAgent\":\"" + userAgent.replace("\"", "\\\"") + "\"}";
         return ResponseEntity.ok(ApiResponse.success(
-                authService.selectSchool(request.userId(), request.schoolId(), deviceInfo),
+                request.role() == null || request.role().isBlank()
+                        ? authService.selectSchool(request.userId(), request.schoolId(), deviceInfo)
+                        : authService.selectSchool(request.userId(), request.schoolId(), request.role(), deviceInfo),
                 "School selected successfully"
         ));
     }

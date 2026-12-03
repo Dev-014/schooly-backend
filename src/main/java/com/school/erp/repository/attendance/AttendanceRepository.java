@@ -20,6 +20,7 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
     List<Attendance> findBySchoolIdAndAttendanceDateBetweenAndStudentIdIn(Long schoolId, java.time.LocalDate startDate, java.time.LocalDate endDate, List<Long> studentIds);
 
     long countBySchoolIdAndAttendanceDateAndStatus(Long schoolId, java.time.LocalDate attendanceDate, String status);
+    long countBySchoolIdAndAttendanceDateAndStatusIn(Long schoolId, java.time.LocalDate attendanceDate, java.util.Collection<String> statuses);
 
     @org.springframework.data.jpa.repository.Query("SELECT a.status, COUNT(a) FROM Attendance a " +
             "WHERE a.school.id = :schoolId AND a.attendanceDate = :attendanceDate " +

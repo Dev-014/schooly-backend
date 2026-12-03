@@ -10,7 +10,9 @@ public class RoleDto {
     private String name;
     private String code;
     private String description;
+    private com.school.erp.entity.auth.RoleArchetype archetype;
     @JsonProperty("isSystemRole")
     private boolean isSystemRole;
+    private boolean active;
     private int userCount;
 }

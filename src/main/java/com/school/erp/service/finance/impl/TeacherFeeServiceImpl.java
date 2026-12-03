@@ -109,13 +109,31 @@ public class TeacherFeeServiceImpl implements TeacherFeeService {
         // Fetch from new Centralized Authorization assignments
         if (staff.getUserId() != null) {
             List<UserAssignment> userAssignments = userAssignmentRepository
-                    .findBySchoolIdAndUserIdAndIsActiveTrue(schoolId, staff.getUserId());
-            
-            for (UserAssignment ua : userAssignments) {
-                if ("class_teacher".equals(ua.getAssignmentType()) && ua.getClassId() != null) {
-                    SchoolClass sc = schoolClassRepository.findById(ua.getClassId()).orElse(null);
-                    Section sec = ua.getSectionId() != null ? sectionRepository.findById(ua.getSectionId()).orElse(null) : null;
-                    
+                    .findBySchoolIdAndUserIdAndIsActiveTrue(schoolId, staff.getUserId()).stream()
+                    .filter(ua -> "class_teacher".equals(ua.getAssignmentType()) && ua.getClassId() != null)
+                    .collect(Collectors.toList());
+
+            if (!userAssignments.isEmpty()) {
+                java.util.Set<Long> classIds = userAssignments.stream()
+                        .map(UserAssignment::getClassId)
+                        .filter(java.util.Objects::nonNull)
+                        .collect(Collectors.toSet());
+                java.util.Set<Long> sectionIds = userAssignments.stream()
+                        .map(UserAssignment::getSectionId)
+                        .filter(java.util.Objects::nonNull)
+                        .collect(Collectors.toSet());
+
+                java.util.Map<Long, SchoolClass> classMap = new java.util.HashMap<>();
+                schoolClassRepository.findAllById(classIds).forEach(sc -> classMap.put(sc.getId(), sc));
+
+                java.util.Map<Long, Section> sectionMap = new java.util.HashMap<>();
+                if (!sectionIds.isEmpty()) {
+                    sectionRepository.findAllById(sectionIds).forEach(sec -> sectionMap.put(sec.getId(), sec));
+                }
+
+                for (UserAssignment ua : userAssignments) {
+                    SchoolClass sc = classMap.get(ua.getClassId());
+                    Section sec = ua.getSectionId() != null ? sectionMap.get(ua.getSectionId()) : null;
                     if (sc != null) {
                         responses.add(new TeacherClassResponse(
                                 ua.getId(),

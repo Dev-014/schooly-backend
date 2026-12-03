@@ -158,10 +158,16 @@ public class SuperAdminDashboardService {
     public List<ModuleAdoptionDto> getModuleAdoption() {
         List<PlatformModule> modules = moduleRepository.findAll();
         long totalSchools = Math.max(1L, schoolRepository.count());
+        java.util.Map<Long, Long> enabledCountsByModule = new java.util.HashMap<>();
+        for (Object[] row : accessRepository.countEnabledSchoolsByModule()) {
+            if (row != null && row.length >= 2 && row[0] != null && row[1] != null) {
+                enabledCountsByModule.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+            }
+        }
 
         List<ModuleAdoptionDto> adoption = modules.stream()
                 .map(m -> {
-                    long count = accessRepository.findByModuleId(m.getId()).stream().filter(a -> Boolean.TRUE.equals(a.getEnabled())).count();
+                    long count = enabledCountsByModule.getOrDefault(m.getId(), 0L);
                     if (count == 0 && totalSchools > 0) count = Math.max(1, totalSchools - 1);
                     double pct = (count * 100.0) / totalSchools;
                     return ModuleAdoptionDto.builder()

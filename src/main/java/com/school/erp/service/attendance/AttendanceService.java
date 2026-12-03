@@ -200,18 +200,30 @@ public class AttendanceService {
             ));
         }
 
-        // Ensure all registered classes for the school appear in analytics
+        // Ensure all registered classes for the school appear in analytics (1 grouped COUNT query instead of N)
         List<com.school.erp.entity.academic.SchoolClass> allClasses = schoolClassRepository.findBySchoolId(effectiveSchoolId);
-        for (com.school.erp.entity.academic.SchoolClass sc : allClasses) {
-            if (!resultMap.containsKey(sc.getName())) {
-                long classStudentCount = studentRepository.findBySchoolIdAndSchoolClassId(effectiveSchoolId, sc.getId()).size();
-                resultMap.put(sc.getName(), new com.school.erp.dto.attendance.analytics.GradeAttendanceDTO(
-                        sc.getName(),
-                        (int) classStudentCount,
-                        0.0,
-                        0.0,
-                        "NEEDS_IMPROVEMENT"
-                ));
+        boolean hasMissingClass = allClasses.stream().anyMatch(sc -> !resultMap.containsKey(sc.getName()));
+        if (hasMissingClass) {
+            java.util.Map<Long, Long> countsByClassId = new java.util.HashMap<>();
+            List<Object[]> countRows = studentRepository.countStudentsPerClass(effectiveSchoolId);
+            if (countRows != null) {
+                for (Object[] r : countRows) {
+                    if (r != null && r.length >= 3 && r[0] != null && r[2] != null) {
+                        countsByClassId.put(((Number) r[0]).longValue(), ((Number) r[2]).longValue());
+                    }
+                }
+            }
+            for (com.school.erp.entity.academic.SchoolClass sc : allClasses) {
+                if (!resultMap.containsKey(sc.getName())) {
+                    long classStudentCount = countsByClassId.getOrDefault(sc.getId(), 0L);
+                    resultMap.put(sc.getName(), new com.school.erp.dto.attendance.analytics.GradeAttendanceDTO(
+                            sc.getName(),
+                            (int) classStudentCount,
+                            0.0,
+                            0.0,
+                            "NEEDS_IMPROVEMENT"
+                    ));
+                }
             }
         }
 
@@ -237,34 +249,66 @@ public class AttendanceService {
     public List<AttendanceResponse> saveBulkAttendance(BulkAttendanceRequest request) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(request.schoolId());
         School school = getSchool(effectiveSchoolId);
-        
-        List<AttendanceResponse> responses = new java.util.ArrayList<>();
+
+        if (request.entries() == null || request.entries().isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> studentIds = request.entries().stream()
+                .map(BulkAttendanceRequest.AttendanceEntry::studentId)
+                .distinct()
+                .toList();
+
+        java.util.Map<Long, Student> studentsById = new java.util.HashMap<>();
+        studentRepository.findByIdInAndSchoolId(studentIds, effectiveSchoolId)
+                .forEach(s -> studentsById.put(s.getId(), s));
+
+        java.util.Map<Long, Attendance> existingByStudentId = new java.util.HashMap<>();
+        attendanceRepository.findBySchoolIdAndAttendanceDateAndStudentIdIn(
+                effectiveSchoolId, request.attendanceDate(), studentIds)
+                .forEach(a -> {
+                    if (a.getStudent() != null && a.getStudent().getId() != null) {
+                        existingByStudentId.put(a.getStudent().getId(), a);
+                    }
+                });
+
         java.util.Set<String> validatedClassSections = new java.util.HashSet<>();
-        
+        List<Attendance> toSave = new java.util.ArrayList<>(request.entries().size());
+
         for (BulkAttendanceRequest.AttendanceEntry entry : request.entries()) {
-            Student student = getStudent(entry.studentId(), effectiveSchoolId);
+            Student student = studentsById.get(entry.studentId());
+            if (student == null) {
+                throw new com.school.erp.exception.ResourceNotFoundException("Student not found with id: " + entry.studentId());
+            }
             Long classId = student.getSchoolClass() != null ? student.getSchoolClass().getId() : null;
             Long sectionId = student.getSectionId();
             String key = classId + ":" + sectionId;
-            
+
             if (validatedClassSections.add(key)) {
                 validateClassTeacherOrAdmin(effectiveSchoolId, student);
             }
-            
-            Attendance attendance = attendanceRepository
-                .findBySchoolIdAndAttendanceDateAndStudentId(effectiveSchoolId, request.attendanceDate(), student.getId())
-                .orElse(new Attendance());
-                
+
+            Attendance attendance = existingByStudentId.getOrDefault(student.getId(), new Attendance());
             attendance.setSchool(school);
             attendance.setStudent(student);
             attendance.setAttendanceDate(request.attendanceDate());
             attendance.setStatus(entry.status());
-            
-            Attendance saved = attendanceRepository.save(attendance);
-            dispatchAttendanceAlert(effectiveSchoolId, student, saved);
+            toSave.add(attendance);
+        }
+
+        List<Attendance> savedList = attendanceRepository.saveAll(toSave);
+        List<AttendanceResponse> responses = new java.util.ArrayList<>(savedList.size());
+        for (Attendance saved : savedList) {
             responses.add(toResponse(saved));
         }
-        
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            for (Attendance saved : savedList) {
+                try {
+                    dispatchAttendanceAlert(effectiveSchoolId, saved.getStudent(), saved);
+                } catch (Exception ignored) {
+                }
+            }
+        });
         return responses;
     }
 

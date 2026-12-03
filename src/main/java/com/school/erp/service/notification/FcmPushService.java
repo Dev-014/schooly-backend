@@ -60,6 +60,8 @@ public class FcmPushService {
             try (InputStream is = credentialsStream) {
                 FirebaseOptions options = FirebaseOptions.builder()
                         .setCredentials(GoogleCredentials.fromStream(is))
+                        .setConnectTimeout(5_000)
+                        .setReadTimeout(10_000)
                         .build();
                 FirebaseApp.initializeApp(options);
                 firebaseReady = true;

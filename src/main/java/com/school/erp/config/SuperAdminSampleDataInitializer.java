@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "app.sample-data.enabled", havingValue = "true")
 @Order(Ordered.LOWEST_PRECEDENCE)
 public class SuperAdminSampleDataInitializer implements ApplicationRunner {
 

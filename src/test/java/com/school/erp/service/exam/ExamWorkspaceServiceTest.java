@@ -145,8 +145,8 @@ class ExamWorkspaceServiceTest {
         when(authContextService.resolveSchoolId(1L)).thenReturn(1L);
         when(examSetupRepository.findByIdAndSchoolId(100L, 1L)).thenReturn(Optional.of(examSetup));
         when(examApplicabilityRepository.findBySchoolIdAndExamSetupId(1L, 100L)).thenReturn(List.of());
-        when(schoolClassRepository.findById(5L)).thenReturn(Optional.of(grade10));
-        when(sectionRepository.findById(15L)).thenReturn(Optional.of(sectionA));
+        when(schoolClassRepository.findAllById(any())).thenReturn(List.of(grade10));
+        when(sectionRepository.findAllById(any())).thenReturn(List.of(sectionA));
         when(examApplicabilityRepository.save(any(ExamApplicability.class))).thenAnswer(inv -> {
             ExamApplicability app = inv.getArgument(0);
             app.setId(50L);
@@ -189,8 +189,6 @@ class ExamWorkspaceServiceTest {
         s1CsEnrollment.setStudent(student1);
         s1CsEnrollment.setSubject(csElectiveSubject);
         s1CsEnrollment.setStatus("CONFIRMED");
-        when(studentSubjectEnrollmentRepository.findBySchoolIdAndStudentId(1L, 1001L))
-                .thenReturn(List.of(s1CsEnrollment));
 
         Subject hindiElective = new Subject();
         hindiElective.setId(203L);
@@ -198,10 +196,10 @@ class ExamWorkspaceServiceTest {
         s2OtherEnrollment.setStudent(student2);
         s2OtherEnrollment.setSubject(hindiElective);
         s2OtherEnrollment.setStatus("CONFIRMED");
-        when(studentSubjectEnrollmentRepository.findBySchoolIdAndStudentId(1L, 1002L))
-                .thenReturn(List.of(s2OtherEnrollment));
+        when(studentSubjectEnrollmentRepository.findBySchoolIdAndStudentIdIn(eq(1L), any()))
+                .thenReturn(List.of(s1CsEnrollment, s2OtherEnrollment));
 
-        when(examStudentEligibilityRepository.save(any(ExamStudentEligibility.class)))
+        when(examStudentEligibilityRepository.saveAll(any()))
                 .thenAnswer(inv -> inv.getArgument(0));
 
         ExamApplicabilitySyncRequest.ClassSectionPair pair = new ExamApplicabilitySyncRequest.ClassSectionPair();
@@ -221,8 +219,10 @@ class ExamWorkspaceServiceTest {
         assertEquals(new BigDecimal("35.00"), savedConfigs.get(0).getPassingMarks());
 
         // Verify Student 1 got 2 eligibilities (Math + CS) and Student 2 got 1 eligibility (Math only) = 3 total
-        ArgumentCaptor<ExamStudentEligibility> eligCaptor = ArgumentCaptor.forClass(ExamStudentEligibility.class);
-        verify(examStudentEligibilityRepository, times(3)).save(eligCaptor.capture());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ExamStudentEligibility>> eligCaptor = ArgumentCaptor.forClass(List.class);
+        verify(examStudentEligibilityRepository).saveAll(eligCaptor.capture());
+        assertEquals(3, eligCaptor.getValue().size());
     }
 
     @Test

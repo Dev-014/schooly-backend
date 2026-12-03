@@ -13,6 +13,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "app.sample-data.enabled", havingValue = "true")
 @Order(Ordered.LOWEST_PRECEDENCE + 1)
 public class SalesCrmDataInitializer implements ApplicationRunner {
 

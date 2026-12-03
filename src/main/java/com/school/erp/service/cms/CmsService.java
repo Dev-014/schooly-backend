@@ -873,9 +873,15 @@ public class CmsService {
                 .trim();
     }
 
+    @org.springframework.beans.factory.annotation.Value("${app.sample-data.enabled:false}")
+    private boolean sampleDataEnabled;
+
     @EventListener(ApplicationReadyEvent.class)
     @Transactional
     public void initSampleData() {
+        if (!sampleDataEnabled) {
+            return;
+        }
         try {
             seedTestimonials();
             seedEvents();

@@ -16,6 +16,7 @@ import com.school.erp.security.AuthContextService;
 import com.school.erp.security.AuthenticatedUser;
 import com.school.erp.service.notification.FcmPushService;
 import com.school.erp.service.notification.NotificationService;
+import com.school.erp.service.notification.NotificationSseService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -24,8 +25,10 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 import java.util.Map;
@@ -39,6 +42,7 @@ public class NotificationController {
     private final NotificationService notificationService;
     private final AuthContextService authContextService;
     private final FcmPushService fcmPushService;
+    private final NotificationSseService notificationSseService;
 
     @GetMapping
     @Operation(summary = "Get user notifications with filtering and pagination")
@@ -78,6 +82,13 @@ public class NotificationController {
                 "Notifications retrieved successfully",
                 paginationMeta
         ));
+    }
+
+    @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @Operation(summary = "Subscribe to real-time notification events via SSE")
+    public SseEmitter streamNotifications() {
+        AuthenticatedUser user = authContextService.requireCurrentUser();
+        return notificationSseService.subscribe(user.userId());
     }
 
     @GetMapping("/unread-count")

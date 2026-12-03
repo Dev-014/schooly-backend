@@ -10,6 +10,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import com.school.erp.security.JwtAuthenticationFilter;
+import com.school.erp.security.RateLimitFilter;
 
 @Configuration
 @EnableWebSecurity
@@ -17,14 +18,26 @@ import com.school.erp.security.JwtAuthenticationFilter;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final RateLimitFilter rateLimitFilter;
 
-    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
+    public SecurityConfig(
+            JwtAuthenticationFilter jwtAuthenticationFilter,
+            RateLimitFilter rateLimitFilter
+    ) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.rateLimitFilter = rateLimitFilter;
     }
 
     @Bean
     public org.springframework.boot.web.servlet.FilterRegistrationBean<JwtAuthenticationFilter> registration(JwtAuthenticationFilter filter) {
         org.springframework.boot.web.servlet.FilterRegistrationBean<JwtAuthenticationFilter> registration = new org.springframework.boot.web.servlet.FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
+    public org.springframework.boot.web.servlet.FilterRegistrationBean<RateLimitFilter> rateLimitFilterRegistration(RateLimitFilter filter) {
+        org.springframework.boot.web.servlet.FilterRegistrationBean<RateLimitFilter> registration = new org.springframework.boot.web.servlet.FilterRegistrationBean<>(filter);
         registration.setEnabled(false);
         return registration;
     }
@@ -36,21 +49,27 @@ public class SecurityConfig {
             .csrf(csrf -> csrf.disable())
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
-                // Public endpoints (e.g., auth, health, onboarding, import, students, staff, swagger, catalog)
+                // Public endpoints (e.g., auth, health, onboarding, students, staff, swagger, catalog)
                 .requestMatchers(
                     "/auth/**", "/api/v1/auth/**", "/onboarding/**", "/api/v1/onboarding/**",
-                    "/import/**", "/api/v1/import/**",
                     "/api/online-admissions/**",
                     "/api/v1/cms/**", "/api/cms/**",
                     "/api/v1/files/mock-s3-upload", "/api/v1/files/mock-s3-upload/**",
                     "/api/v1/files/mock-s3-download", "/api/v1/files/mock-s3-download/**",
                     "/health",
                     "/v3/api-docs", "/v3/api-docs/**",
-                    "/swagger-ui", "/swagger-ui/**", "/swagger-ui.html"
+                    "/swagger-ui", "/swagger-ui/**", "/swagger-ui.html",
+                    "/api/auth/**", "/api/onboarding/**",
+                    "/webjars/**", "/error", "/"
                 ).permitAll()
-                // All other endpoints require authentication
-                .anyRequest().permitAll()
+                // Secure by default: any new endpoint requires an authenticated JWT principal
+                .anyRequest().authenticated()
             )
+            .headers(headers -> headers
+                .referrerPolicy(referrer -> referrer.policy(
+                    org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))
+            )
+            .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class)
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }

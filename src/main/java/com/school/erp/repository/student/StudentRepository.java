@@ -32,7 +32,9 @@ public interface StudentRepository extends JpaRepository<Student, Long> {
            "(CAST(:classId AS Long) IS NULL OR s.schoolClass.id = :classId) AND " +
            "(CAST(:sectionId AS Long) IS NULL OR s.sectionId = :sectionId) AND " +
            "(:search IS NULL OR :search = '' OR LOWER(s.firstName) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) OR " +
-           "LOWER(s.lastName) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')))")
+           "LOWER(s.lastName) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) OR " +
+           "LOWER(s.name) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) OR " +
+           "LOWER(s.admissionNo) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')))")
     org.springframework.data.domain.Page<Student> findBySchoolIdAndSearchAndClassIdAndSectionId(
             @org.springframework.data.repository.query.Param("schoolId") Long schoolId,
             @org.springframework.data.repository.query.Param("search") String search,
@@ -73,9 +75,13 @@ public interface StudentRepository extends JpaRepository<Student, Long> {
 
     @EntityGraph(attributePaths = {"school", "schoolClass", "category", "house", "family"})
     List<Student> findByUserId(Long userId);
+    List<Student> findByGuardianPhone(String guardianPhone);
 
     @EntityGraph(attributePaths = {"school", "schoolClass", "category", "house", "family"})
     Optional<Student> findByIdAndSchoolId(Long id, Long schoolId);
+
+    @EntityGraph(attributePaths = {"school", "schoolClass"})
+    List<Student> findByIdInAndSchoolId(java.util.Collection<Long> ids, Long schoolId);
 
     long countBySchoolId(Long schoolId);
 

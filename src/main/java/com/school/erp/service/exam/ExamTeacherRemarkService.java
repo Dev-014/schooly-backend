@@ -25,6 +25,12 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import java.util.List;
 import java.util.Map;
@@ -157,22 +163,40 @@ public class ExamTeacherRemarkService {
                 : studentRepository.findBySchoolIdAndSchoolClassId(schoolId, classId);
 
         School school = term.getSchool();
+        Set<Long> existingStudentIds = teacherRemarkRepository
+                .findBySchoolIdAndTermIdAndSchoolClassId(schoolId, termId, classId).stream()
+                .filter(r -> r.getStudent() != null)
+                .map(r -> r.getStudent().getId())
+                .collect(Collectors.toSet());
+
+        Set<Long> sectionIds = students.stream()
+                .filter(s -> !existingStudentIds.contains(s.getId()))
+                .map(Student::getSectionId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, com.school.erp.entity.academic.Section> sectionMap = new HashMap<>();
+        if (!sectionIds.isEmpty()) {
+            sectionRepository.findAllById(sectionIds).forEach(sec -> sectionMap.put(sec.getId(), sec));
+        }
+
+        List<ExamTeacherRemark> toCreate = new ArrayList<>();
         for (Student student : students) {
-            Optional<ExamTeacherRemark> existing = teacherRemarkRepository
-                    .findBySchoolIdAndTermIdAndStudentId(schoolId, termId, student.getId());
-            if (existing.isEmpty()) {
+            if (!existingStudentIds.contains(student.getId())) {
                 ExamTeacherRemark r = new ExamTeacherRemark();
                 r.setSchool(school);
                 r.setTerm(term);
                 r.setStudent(student);
                 r.setSchoolClass(student.getSchoolClass());
                 if (student.getSectionId() != null) {
-                    r.setSection(sectionRepository.findById(student.getSectionId()).orElse(null));
+                    r.setSection(sectionMap.get(student.getSectionId()));
                 }
                 r.setPreviousGrade("B");
                 r.setStatus("PENDING");
-                teacherRemarkRepository.save(r);
+                toCreate.add(r);
             }
+        }
+        if (!toCreate.isEmpty()) {
+            teacherRemarkRepository.saveAll(toCreate);
         }
     }
 

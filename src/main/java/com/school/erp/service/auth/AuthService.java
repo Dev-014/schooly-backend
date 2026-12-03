@@ -73,9 +73,35 @@ public class AuthService {
     // ──────────────────────────────────────────────
     @Transactional
     public AuthUserResponse loginOrSignup(String phone) {
-        return userRepository.findByPhone(phone)
-                .map(user -> toUserResponse(user, false))
-                .orElseGet(() -> toUserResponse(userRepository.save(newUser(phone)), true));
+        boolean isNew = false;
+        User user = userRepository.findByPhone(phone).orElse(null);
+        if (user == null) {
+            user = userRepository.save(newUser(phone));
+            isNew = true;
+        }
+        linkGuardianStudentsIfAny(user, phone);
+        return toUserResponse(user, isNew);
+    }
+
+    private void linkGuardianStudentsIfAny(User user, String phone) {
+        if (phone == null || phone.isBlank()) return;
+        List<Student> guardianStudents = studentRepository.findByGuardianPhone(phone.trim());
+        if (guardianStudents.isEmpty()) return;
+        for (Student s : guardianStudents) {
+            var linkId = new com.school.erp.entity.student.StudentParentId(s.getId(), user.getId());
+            if (!studentParentRepository.existsById(linkId)) {
+                String relation = (s.getGuardianRelation() != null && !s.getGuardianRelation().isBlank())
+                        ? s.getGuardianRelation().trim()
+                        : "GUARDIAN";
+                StudentParent sp = new StudentParent();
+                sp.setId(linkId);
+                sp.setStudent(s);
+                sp.setParentUser(user);
+                sp.setRelation(relation);
+                sp.setPrimary(true);
+                studentParentRepository.save(sp);
+            }
+        }
     }
 
     @Transactional
@@ -376,8 +402,18 @@ public class AuthService {
 
     @Transactional
     public AuthTokenResponse selectSchool(Long userId, Long schoolId, String deviceInfo) {
+        return selectSchool(userId, schoolId, null, deviceInfo);
+    }
+
+    @Transactional
+    public AuthTokenResponse selectSchool(Long userId, Long schoolId, String requestedRole, String deviceInfo) {
         UserRoleMapping userSchoolRole = userRoleMappingRepository
-                .findBySchoolIdAndUserIdAndIsActiveTrue(schoolId, userId).stream().findFirst()
+                .findBySchoolIdAndUserIdAndIsActiveTrue(schoolId, userId).stream()
+                .filter(mapping -> requestedRole == null || requestedRole.isBlank()
+                        || (mapping.getRole() != null && mapping.getRole().isActive()
+                        && (mapping.getRole().getId().equalsIgnoreCase(requestedRole)
+                        || extractRoleEnum(mapping).name().equalsIgnoreCase(requestedRole))))
+                .findFirst()
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Active school membership not found for userId " + userId + " and schoolId " + schoolId
                 ));

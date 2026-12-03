@@ -16,4 +16,7 @@ public interface SchoolModuleAccessRepository extends JpaRepository<SchoolModule
     List<SchoolModuleAccess> findBySchoolId(Long schoolId);
 
     List<SchoolModuleAccess> findByModuleId(Long moduleId);
+
+    @org.springframework.data.jpa.repository.Query("SELECT a.module.id, COUNT(a.id) FROM SchoolModuleAccess a WHERE a.enabled = true GROUP BY a.module.id")
+    List<Object[]> countEnabledSchoolsByModule();
 }
