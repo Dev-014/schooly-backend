@@ -9,4 +9,5 @@ import java.util.Optional;
 @Repository
 public interface PermissionDefinitionRepository extends JpaRepository<PermissionDefinition, String> {
     Optional<PermissionDefinition> findByPermissionKey(String permissionKey);
+    java.util.List<PermissionDefinition> findByPermissionKeyIn(java.util.Collection<String> permissionKeys);
 }

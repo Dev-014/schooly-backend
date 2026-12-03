@@ -99,10 +99,35 @@ public class StaffPayrollService {
                 .orElseThrow(() -> new RuntimeException("School not found"));
 
         List<Staff> staffList = staffRepository.findBySchoolId(schoolId);
-        List<StaffPayrollDTO> result = new ArrayList<>();
+        if (staffList.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> staffIds = staffList.stream().map(Staff::getId).toList();
+        Map<Long, StaffPayrollDetails> detailsByStaffId = new java.util.HashMap<>();
+        List<StaffPayrollDetails> allDetails = staffPayrollDetailsRepository.findByStaffIdIn(staffIds);
+        if (allDetails != null) {
+            for (StaffPayrollDetails d : allDetails) {
+                if (d != null && d.getStaff() != null && d.getStaff().getId() != null) {
+                    detailsByStaffId.put(d.getStaff().getId(), d);
+                }
+            }
+        }
+
+        Map<Long, StaffPayroll> existingPayrollByStaffId = new java.util.HashMap<>();
+        List<StaffPayroll> existingPayrolls = staffPayrollRepository.findBySchoolIdAndPayrollMonthAndPayrollYear(schoolId, payrollMonth, payrollYear);
+        if (existingPayrolls != null) {
+            for (StaffPayroll p : existingPayrolls) {
+                if (p != null && p.getStaff() != null && p.getStaff().getId() != null) {
+                    existingPayrollByStaffId.put(p.getStaff().getId(), p);
+                }
+            }
+        }
+
+        List<StaffPayroll> toSave = new ArrayList<>();
 
         for (Staff staff : staffList) {
-            StaffPayrollDetails details = staffPayrollDetailsRepository.findByStaffId(staff.getId());
+            StaffPayrollDetails details = detailsByStaffId.get(staff.getId());
 
             BigDecimal basic;
             BigDecimal totalEarnings;
@@ -131,9 +156,7 @@ public class StaffPayrollService {
 
             BigDecimal net = totalEarnings.subtract(totalDeductions);
 
-            StaffPayroll payroll = staffPayrollRepository
-                    .findByStaffIdAndPayrollMonthAndPayrollYear(staff.getId(), payrollMonth, payrollYear)
-                    .orElse(new StaffPayroll());
+            StaffPayroll payroll = existingPayrollByStaffId.getOrDefault(staff.getId(), new StaffPayroll());
 
             payroll.setSchool(school);
             payroll.setStaff(staff);
@@ -147,17 +170,22 @@ public class StaffPayrollService {
                 payroll.setStatus("PENDING");
             }
 
-            StaffPayroll saved = staffPayrollRepository.save(payroll);
+            toSave.add(payroll);
+        }
+
+        List<StaffPayroll> savedPayrolls = staffPayrollRepository.saveAll(toSave);
+        List<StaffPayrollDTO> result = new ArrayList<>(savedPayrolls.size());
+        for (StaffPayroll saved : savedPayrolls) {
             result.add(mapToDTO(saved));
 
             if (notificationService != null) {
                 notificationService.notifyStaffMember(
                         schoolId,
-                        staff,
+                        saved.getStaff(),
                         NotificationType.PAYROLL_GENERATED,
                         NotificationPriority.MEDIUM,
                         "Payslip Generated (" + payrollMonth + " " + payrollYear + ")",
-                        "Your payroll for " + payrollMonth + " " + payrollYear + " (Net Payable: " + net + ") has been generated.",
+                        "Your payroll for " + payrollMonth + " " + payrollYear + " (Net Payable: " + saved.getNetPayableSalary() + ") has been generated.",
                         "/hr/payroll",
                         "View Payslip",
                         "STAFF_PAYROLL",
@@ -166,7 +194,7 @@ public class StaffPayrollService {
                                 "payrollId", saved.getId(),
                                 "payrollMonth", payrollMonth,
                                 "payrollYear", payrollYear,
-                                "netPayableSalary", net
+                                "netPayableSalary", saved.getNetPayableSalary()
                         )
                 );
             }

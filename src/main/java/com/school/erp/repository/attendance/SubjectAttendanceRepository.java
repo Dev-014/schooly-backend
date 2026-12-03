@@ -56,6 +56,9 @@ public interface SubjectAttendanceRepository extends JpaRepository<SubjectAttend
     Optional<SubjectAttendance> findBySchoolIdAndStudentIdAndSubjectIdAndAttendanceDateAndTimetableEntryId(
             Long schoolId, Long studentId, Long subjectId, LocalDate attendanceDate, Long timetableEntryId);
 
+    List<SubjectAttendance> findBySchoolIdAndStudentIdInAndSubjectIdAndAttendanceDateAndTimetableEntryId(
+            Long schoolId, java.util.Collection<Long> studentIds, Long subjectId, LocalDate attendanceDate, Long timetableEntryId);
+
     @Query("SELECT sa.subject.id, sa.subject.name, sa.subject.code, " +
            "COUNT(sa.id), " +
            "SUM(CASE WHEN sa.status = 'PRESENT' OR sa.status = 'LATE' THEN 1 ELSE 0 END) " +

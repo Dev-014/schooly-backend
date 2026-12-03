@@ -29,7 +29,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -219,6 +221,16 @@ public class ExamAttendanceService {
                 .collect(Collectors.toSet());
 
         List<ExamAttendance> toCreate = new ArrayList<>();
+        Set<Long> sectionIds = students.stream()
+                .filter(s -> !existingStudentIds.contains(s.getId()))
+                .map(Student::getSectionId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, com.school.erp.entity.academic.Section> sectionMap = new HashMap<>();
+        if (!sectionIds.isEmpty()) {
+            sectionRepository.findAllById(sectionIds).forEach(sec -> sectionMap.put(sec.getId(), sec));
+        }
+
         int row = 1;
         int seat = 1;
         for (Student student : students) {
@@ -231,7 +243,7 @@ public class ExamAttendanceService {
                 a.setStudent(student);
                 a.setSchoolClass(student.getSchoolClass());
                 if (student.getSectionId() != null) {
-                    a.setSection(sectionRepository.findById(student.getSectionId()).orElse(null));
+                    a.setSection(sectionMap.get(student.getSectionId()));
                 }
                 a.setRoomNumber(targetSchedule.getRoomNumber() != null ? targetSchedule.getRoomNumber() : "Room 402B");
                 a.setSeatAssignment("Row " + row + ", Seat " + seat);

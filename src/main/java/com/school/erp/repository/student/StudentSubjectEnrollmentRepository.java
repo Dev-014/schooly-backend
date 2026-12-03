@@ -10,6 +10,8 @@ import java.util.Optional;
 @Repository
 public interface StudentSubjectEnrollmentRepository extends JpaRepository<StudentSubjectEnrollment, Long> {
     List<StudentSubjectEnrollment> findBySchoolIdAndStudentId(Long schoolId, Long studentId);
+    List<StudentSubjectEnrollment> findBySchoolIdAndStudentIdIn(Long schoolId, java.util.Collection<Long> studentIds);
+    List<StudentSubjectEnrollment> findBySchoolIdAndSubjectId(Long schoolId, Long subjectId);
     List<StudentSubjectEnrollment> findBySchoolIdAndStudentIdAndAcademicYearId(Long schoolId, Long studentId, Long academicYearId);
     List<StudentSubjectEnrollment> findBySchoolIdAndAcademicYearId(Long schoolId, Long academicYearId);
     Optional<StudentSubjectEnrollment> findBySchoolIdAndStudentIdAndSubjectIdAndAcademicYearId(Long schoolId, Long studentId, Long subjectId, Long academicYearId);

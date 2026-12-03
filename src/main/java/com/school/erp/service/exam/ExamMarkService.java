@@ -37,6 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -266,10 +267,8 @@ public class ExamMarkService {
 
     private List<Long> resolveOptedStudentIds(Long schoolId, Long subjectId) {
         if (subjectId == null) return List.of();
-        return studentSubjectEnrollmentRepository.findAll().stream()
-                .filter(e -> e.getSchool() != null && schoolId.equals(e.getSchool().getId())
-                        && e.getSubject() != null && subjectId.equals(e.getSubject().getId())
-                        && e.getStudent() != null
+        return studentSubjectEnrollmentRepository.findBySchoolIdAndSubjectId(schoolId, subjectId).stream()
+                .filter(e -> e.getStudent() != null
                         && "ELECTIVE".equalsIgnoreCase(e.getEnrollmentType())
                         && !"INACTIVE".equalsIgnoreCase(e.getStatus()))
                 .map(e -> e.getStudent().getId())
@@ -325,6 +324,16 @@ public class ExamMarkService {
 
         List<ExamMark> toCreate = new ArrayList<>();
         School school = setup.getSchool();
+        Set<Long> sectionIds = students.stream()
+                .filter(s -> !existingStudentIds.contains(s.getId()))
+                .map(Student::getSectionId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, com.school.erp.entity.academic.Section> sectionMap = new HashMap<>();
+        if (!sectionIds.isEmpty()) {
+            sectionRepository.findAllById(sectionIds).forEach(sec -> sectionMap.put(sec.getId(), sec));
+        }
+
         for (Student student : students) {
             if (!existingStudentIds.contains(student.getId())) {
                 ExamMark mark = new ExamMark();
@@ -335,7 +344,7 @@ public class ExamMarkService {
                 mark.setExamSubjectConfig(config);
                 mark.setSchoolClass(student.getSchoolClass());
                 if (student.getSectionId() != null) {
-                    mark.setSection(sectionRepository.findById(student.getSectionId()).orElse(null));
+                    mark.setSection(sectionMap.get(student.getSectionId()));
                 }
                 mark.setAttendanceStatus("PRESENT");
                 toCreate.add(mark);

@@ -125,7 +125,7 @@ class AttendanceServiceTest {
         classB.setName("Grade 11-B");
 
         when(schoolClassRepository.findBySchoolId(schoolId)).thenReturn(List.of(classA, classB));
-        when(studentRepository.findBySchoolIdAndSchoolClassId(schoolId, 2L)).thenReturn(List.of());
+        when(studentRepository.countStudentsPerClass(schoolId)).thenReturn(List.<Object[]>of(new Object[]{2L, "Grade 11-B", 0L}));
 
         List<GradeAttendanceDTO> gradeWise = attendanceService.getGradeWiseAttendance(schoolId);
 

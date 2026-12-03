@@ -427,23 +427,25 @@ public class StudentProfileService {
         int currentMonth = today.getMonthValue();
         int currentDay = today.getDayOfMonth();
 
-        List<Student> students = studentRepository.findBySchoolId(targetSchoolId);
+        List<Student> students = studentRepository.findStudentsWithBirthdayToday(targetSchoolId, currentMonth, currentDay);
         if (students == null || students.isEmpty()) {
             return java.util.Collections.emptyList();
         }
 
+        java.util.Set<Long> sectionIds = students.stream()
+                .map(Student::getSectionId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, String> sectionNames = new java.util.HashMap<>();
+        if (!sectionIds.isEmpty()) {
+            sectionRepository.findAllById(sectionIds)
+                    .forEach(sec -> sectionNames.put(sec.getId(), sec.getName()));
+        }
+
         return students.stream()
-                .filter(s -> s.getDateOfBirth() != null)
-                .filter(s -> s.getDateOfBirth().getMonthValue() == currentMonth
-                        && s.getDateOfBirth().getDayOfMonth() == currentDay)
                 .map(s -> {
                     String className = s.getSchoolClass() != null ? s.getSchoolClass().getName() : "";
-                    String sectionName = null;
-                    if (s.getSectionId() != null) {
-                        sectionName = sectionRepository.findById(s.getSectionId())
-                                .map(Section::getName)
-                                .orElse(null);
-                    }
+                    String sectionName = s.getSectionId() != null ? sectionNames.get(s.getSectionId()) : null;
                     String fullName = s.getName();
                     if (fullName == null || fullName.isBlank()) {
                         fullName = ((s.getFirstName() != null ? s.getFirstName() : "") + " " +

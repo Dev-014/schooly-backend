@@ -30,10 +30,13 @@ import com.school.erp.repository.student.StudentRepository;
 import com.school.erp.repository.student.StudentSubjectEnrollmentRepository;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -304,7 +307,24 @@ public class ExamWorkspaceService {
         List<ExamApplicability> existing = examApplicabilityRepository.findBySchoolIdAndExamSetupId(schoolId, examSetupId);
         List<ExamApplicability> activeApplicabilities = new ArrayList<>();
 
-        // 1. Add or retain requested class/section pairs
+        // 1. Add or retain requested class/section pairs (batch-loaded classes & sections)
+        Set<Long> reqClassIds = request.getApplicabilities().stream()
+                .map(ExamApplicabilitySyncRequest.ClassSectionPair::getClassId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Set<Long> reqSectionIds = request.getApplicabilities().stream()
+                .map(ExamApplicabilitySyncRequest.ClassSectionPair::getSectionId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, SchoolClass> classMap = new HashMap<>();
+        if (!reqClassIds.isEmpty()) {
+            schoolClassRepository.findAllById(reqClassIds).forEach(sc -> classMap.put(sc.getId(), sc));
+        }
+        Map<Long, Section> sectionMap = new HashMap<>();
+        if (!reqSectionIds.isEmpty()) {
+            sectionRepository.findAllById(reqSectionIds).forEach(sec -> sectionMap.put(sec.getId(), sec));
+        }
+
         for (ExamApplicabilitySyncRequest.ClassSectionPair pair : request.getApplicabilities()) {
             ExamApplicability match = existing.stream().filter(e ->
                 e.getSchoolClass().getId().equals(pair.getClassId()) &&
@@ -315,8 +335,8 @@ public class ExamWorkspaceService {
             if (match != null) {
                 activeApplicabilities.add(match);
             } else {
-                SchoolClass schoolClass = schoolClassRepository.findById(pair.getClassId()).orElse(null);
-                Section section = pair.getSectionId() != null ? sectionRepository.findById(pair.getSectionId()).orElse(null) : null;
+                SchoolClass schoolClass = pair.getClassId() != null ? classMap.get(pair.getClassId()) : null;
+                Section section = pair.getSectionId() != null ? sectionMap.get(pair.getSectionId()) : null;
 
                 if (schoolClass != null) {
                     ExamApplicability newApp = new ExamApplicability();
@@ -331,24 +351,31 @@ public class ExamWorkspaceService {
         }
 
         // 2. Remove deselected class/section pairs and their students' eligibility rows
-        for (ExamApplicability ext : existing) {
-            boolean keep = request.getApplicabilities().stream().anyMatch(pair ->
+        List<ExamApplicability> deselected = existing.stream().filter(ext ->
+            request.getApplicabilities().stream().noneMatch(pair ->
                 ext.getSchoolClass().getId().equals(pair.getClassId()) &&
                 ((ext.getSection() == null && pair.getSectionId() == null) ||
                  (ext.getSection() != null && ext.getSection().getId().equals(pair.getSectionId())))
-            );
-            if (!keep) {
-                examApplicabilityRepository.delete(ext);
+            )
+        ).collect(Collectors.toList());
 
-                List<ExamStudentEligibility> existingEligibilities = examStudentEligibilityRepository.findBySchoolIdAndExamSetupId(schoolId, examSetupId);
-                for (ExamStudentEligibility ee : existingEligibilities) {
-                    Student s = ee.getStudent();
-                    if (s.getSchoolClass() != null && s.getSchoolClass().getId().equals(ext.getSchoolClass().getId())) {
-                        if (ext.getSection() == null || (s.getSectionId() != null && s.getSectionId().equals(ext.getSection().getId()))) {
-                            examStudentEligibilityRepository.delete(ee);
-                        }
+        if (!deselected.isEmpty()) {
+            examApplicabilityRepository.deleteAll(deselected);
+            List<ExamStudentEligibility> existingEligibilities = examStudentEligibilityRepository.findBySchoolIdAndExamSetupId(schoolId, examSetupId);
+            List<ExamStudentEligibility> eligToDelete = new ArrayList<>();
+            for (ExamStudentEligibility ee : existingEligibilities) {
+                Student s = ee.getStudent();
+                if (s != null && s.getSchoolClass() != null) {
+                    boolean matchesDeselected = deselected.stream().anyMatch(ext ->
+                            s.getSchoolClass().getId().equals(ext.getSchoolClass().getId()) &&
+                            (ext.getSection() == null || (s.getSectionId() != null && s.getSectionId().equals(ext.getSection().getId()))));
+                    if (matchesDeselected) {
+                        eligToDelete.add(ee);
                     }
                 }
+            }
+            if (!eligToDelete.isEmpty()) {
+                examStudentEligibilityRepository.deleteAll(eligToDelete);
             }
         }
 
@@ -446,10 +473,18 @@ public class ExamWorkspaceService {
                             .filter(c -> c.getSubject() != null && appSubjectIds.contains(c.getSubject().getId()))
                             .collect(Collectors.toList());
 
+            Map<Long, List<StudentSubjectEnrollment>> enrollmentsByStudentId = Collections.emptyMap();
+            if (!electiveSubjectIds.isEmpty() && !students.isEmpty()) {
+                List<Long> studentIds = students.stream().map(Student::getId).collect(Collectors.toList());
+                enrollmentsByStudentId = studentSubjectEnrollmentRepository
+                        .findBySchoolIdAndStudentIdIn(schoolId, studentIds).stream()
+                        .filter(se -> se.getStudent() != null && se.getStudent().getId() != null)
+                        .collect(Collectors.groupingBy(se -> se.getStudent().getId()));
+            }
+
+            List<ExamStudentEligibility> toSaveEligibilities = new ArrayList<>();
             for (Student s : students) {
-                List<StudentSubjectEnrollment> studentEnrollments = electiveSubjectIds.isEmpty()
-                        ? List.of()
-                        : studentSubjectEnrollmentRepository.findBySchoolIdAndStudentId(schoolId, s.getId());
+                List<StudentSubjectEnrollment> studentEnrollments = enrollmentsByStudentId.getOrDefault(s.getId(), List.of());
 
                 for (ExamSubjectConfig config : targetConfigs) {
                     Long subId = config.getSubject().getId();
@@ -472,10 +507,13 @@ public class ExamWorkspaceService {
                         eligibility.setExamSubjectConfig(config);
                         eligibility.setStudent(s);
                         eligibility.setStatus("ELIGIBLE");
-                        ExamStudentEligibility savedElig = examStudentEligibilityRepository.save(eligibility);
-                        existingEligibilities.add(savedElig);
+                        toSaveEligibilities.add(eligibility);
+                        existingEligibilities.add(eligibility);
                     }
                 }
+            }
+            if (!toSaveEligibilities.isEmpty()) {
+                examStudentEligibilityRepository.saveAll(toSaveEligibilities);
             }
         }
     }

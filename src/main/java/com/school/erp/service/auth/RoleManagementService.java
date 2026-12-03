@@ -33,6 +33,12 @@ public class RoleManagementService {
     @Transactional(readOnly = true)
     public List<RoleDto> getRoles(Long schoolId) {
         List<Role> roles = roleRepository.findBySchoolIdOrSystemRoles(schoolId);
+        java.util.Map<String, Integer> roleCounts = new java.util.HashMap<>();
+        for (Object[] row : userRoleMappingRepository.countActiveUsersByRoleForSchool(schoolId)) {
+            if (row != null && row.length >= 2 && row[0] != null && row[1] != null) {
+                roleCounts.put(row[0].toString(), ((Number) row[1]).intValue());
+            }
+        }
         
         return roles.stream()
                 .filter(role -> role.getArchetype() != RoleArchetype.SUPER_ADMIN)
@@ -45,8 +51,7 @@ public class RoleManagementService {
             dto.setDescription(role.getDescription());
             dto.setSystemRole(role.isSystemRole());
             
-            int userCount = userRoleMappingRepository.findBySchoolIdAndRoleIdAndIsActiveTrue(schoolId, role.getId()).size();
-            dto.setUserCount(userCount);
+            dto.setUserCount(roleCounts.getOrDefault(role.getId(), 0));
             
             return dto;
         }).collect(Collectors.toList());
@@ -170,12 +175,23 @@ public class RoleManagementService {
 
         List<RolePermission> currentPerms = rolePermissionRepository.findBySchoolIdAndRoleId(schoolId, roleId);
         rolePermissionRepository.deleteAll(currentPerms);
+
+        Set<String> grantedKeys = request.getPermissions().stream()
+                .filter(UpdateRolePermissionsRequest.PermissionUpdateDto::isGranted)
+                .map(UpdateRolePermissionsRequest.PermissionUpdateDto::getPermissionKey)
+                .collect(Collectors.toSet());
+        java.util.Map<String, PermissionDefinition> defsByKey = grantedKeys.isEmpty()
+                ? java.util.Collections.emptyMap()
+                : permissionDefinitionRepository.findByPermissionKeyIn(grantedKeys).stream()
+                        .collect(Collectors.toMap(PermissionDefinition::getPermissionKey, d -> d, (a, b) -> a));
         
         List<RolePermission> newPerms = new ArrayList<>();
         for (UpdateRolePermissionsRequest.PermissionUpdateDto update : request.getPermissions()) {
             if (update.isGranted()) {
-                PermissionDefinition def = permissionDefinitionRepository.findByPermissionKey(update.getPermissionKey())
-                        .orElseThrow(() -> new IllegalArgumentException("Unknown permission key: " + update.getPermissionKey()));
+                PermissionDefinition def = defsByKey.get(update.getPermissionKey());
+                if (def == null) {
+                    throw new IllegalArgumentException("Unknown permission key: " + update.getPermissionKey());
+                }
                         
                 if (enabledModules != null && !enabledModules.contains(def.getModuleKey())) {
                     throw new com.school.erp.exception.ForbiddenException("Cannot assign permission from disabled module: " + def.getModuleKey());
@@ -205,12 +221,23 @@ public class RoleManagementService {
                 
         List<RolePermission> currentPerms = rolePermissionRepository.findBySchoolIdAndRoleId(null, roleId);
         rolePermissionRepository.deleteAll(currentPerms);
+
+        Set<String> grantedKeys = request.getPermissions().stream()
+                .filter(UpdateRolePermissionsRequest.PermissionUpdateDto::isGranted)
+                .map(UpdateRolePermissionsRequest.PermissionUpdateDto::getPermissionKey)
+                .collect(Collectors.toSet());
+        java.util.Map<String, PermissionDefinition> defsByKey = grantedKeys.isEmpty()
+                ? java.util.Collections.emptyMap()
+                : permissionDefinitionRepository.findByPermissionKeyIn(grantedKeys).stream()
+                        .collect(Collectors.toMap(PermissionDefinition::getPermissionKey, d -> d, (a, b) -> a));
         
         List<RolePermission> newPerms = new ArrayList<>();
         for (UpdateRolePermissionsRequest.PermissionUpdateDto update : request.getPermissions()) {
             if (update.isGranted()) {
-                PermissionDefinition def = permissionDefinitionRepository.findByPermissionKey(update.getPermissionKey())
-                        .orElseThrow(() -> new IllegalArgumentException("Unknown permission key: " + update.getPermissionKey()));
+                PermissionDefinition def = defsByKey.get(update.getPermissionKey());
+                if (def == null) {
+                    throw new IllegalArgumentException("Unknown permission key: " + update.getPermissionKey());
+                }
                         
                 RolePermission rp = new RolePermission();
                 rp.setSchoolId(null);

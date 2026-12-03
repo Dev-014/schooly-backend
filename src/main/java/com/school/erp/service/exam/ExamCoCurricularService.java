@@ -20,9 +20,13 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.Optional;
 
 @Service
@@ -169,25 +173,43 @@ public class ExamCoCurricularService {
                 : studentRepository.findBySchoolIdAndSchoolClassId(schoolId, classId);
 
         School school = term.getSchool();
+        Set<Long> existingStudentIds = coCurricularRepository
+                .findBySchoolIdAndTermIdAndSchoolClassId(schoolId, termId, classId).stream()
+                .filter(g -> g.getStudent() != null)
+                .map(g -> g.getStudent().getId())
+                .collect(Collectors.toSet());
+
+        Set<Long> sectionIds = students.stream()
+                .filter(s -> !existingStudentIds.contains(s.getId()))
+                .map(Student::getSectionId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, com.school.erp.entity.academic.Section> sectionMap = new HashMap<>();
+        if (!sectionIds.isEmpty()) {
+            sectionRepository.findAllById(sectionIds).forEach(sec -> sectionMap.put(sec.getId(), sec));
+        }
+
+        List<ExamCoCurricularGrade> toCreate = new ArrayList<>();
         for (Student student : students) {
-            Optional<ExamCoCurricularGrade> existing = coCurricularRepository
-                    .findBySchoolIdAndTermIdAndStudentId(schoolId, termId, student.getId());
-            if (existing.isEmpty()) {
+            if (!existingStudentIds.contains(student.getId())) {
                 ExamCoCurricularGrade g = new ExamCoCurricularGrade();
                 g.setSchool(school);
                 g.setTerm(term);
                 g.setStudent(student);
                 g.setSchoolClass(student.getSchoolClass());
                 if (student.getSectionId() != null) {
-                    g.setSection(sectionRepository.findById(student.getSectionId()).orElse(null));
+                    g.setSection(sectionMap.get(student.getSectionId()));
                 }
                 g.setPhysicalEducationGrade("PENDING");
                 g.setVisualArtsGrade("PENDING");
                 g.setPerformingArtsGrade("PENDING");
                 g.setHealthWellnessGrade("PENDING");
                 g.setStatus("PENDING");
-                coCurricularRepository.save(g);
+                toCreate.add(g);
             }
+        }
+        if (!toCreate.isEmpty()) {
+            coCurricularRepository.saveAll(toCreate);
         }
     }
 

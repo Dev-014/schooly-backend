@@ -14,6 +14,9 @@ public interface UserSchoolRoleRepository extends JpaRepository<UserSchoolRole, 
     List<UserSchoolRole> findByUserIdAndStatusIgnoreCase(Long userId, String status);
 
     @EntityGraph(attributePaths = {"school"})
+    List<UserSchoolRole> findByUserIdInAndStatusIgnoreCase(java.util.Collection<Long> userIds, String status);
+
+    @EntityGraph(attributePaths = {"school"})
     Optional<UserSchoolRole> findByUserIdAndSchoolIdAndStatusIgnoreCase(Long userId, Long schoolId, String status);
 
     @EntityGraph(attributePaths = {"school"})

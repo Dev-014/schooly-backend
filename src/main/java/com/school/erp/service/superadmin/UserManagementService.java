@@ -75,15 +75,25 @@ public class UserManagementService {
         // Implement custom query later or return mock for now.
         // As a quick fix for full-stack functionality without complex dynamic queries right away:
         List<User> allUsers = userRepository.findAll();
-        List<UserDTO> dtoList = allUsers.stream()
+        List<User> filteredUsers = allUsers.stream()
                 .filter(u -> query == null || query.isEmpty() 
                         || (u.getName() != null && u.getName().toLowerCase().contains(query.toLowerCase())) 
                         || (u.getEmail() != null && u.getEmail().toLowerCase().contains(query.toLowerCase())) 
                         || (u.getPhone() != null && u.getPhone().contains(query)))
                 .filter(u -> status == null || status.isEmpty() || (u.getStatus() != null && u.getStatus().equalsIgnoreCase(status)))
+                .collect(Collectors.toList());
+
+        java.util.Map<Long, List<UserSchoolRole>> rolesByUserId = filteredUsers.isEmpty()
+                ? java.util.Collections.emptyMap()
+                : userSchoolRoleRepository.findByUserIdInAndStatusIgnoreCase(
+                        filteredUsers.stream().map(User::getId).collect(Collectors.toList()), "ACTIVE")
+                        .stream()
+                        .collect(Collectors.groupingBy(r -> r.getUser().getId()));
+
+        List<UserDTO> dtoList = filteredUsers.stream()
                 .map(u -> {
-                    // Get roles for this user
-                    List<UserSchoolRole> roles = userSchoolRoleRepository.findByUserIdAndStatusIgnoreCase(u.getId(), "ACTIVE");
+                    // Get roles for this user (from single batch query)
+                    List<UserSchoolRole> roles = rolesByUserId.getOrDefault(u.getId(), java.util.Collections.emptyList());
                     UserSchoolRole primaryRole = roles.isEmpty() ? null : roles.get(0);
                     
                     String mappedRole = primaryRole != null ? primaryRole.getRole().name() : "NO_ROLE";

@@ -9,4 +9,5 @@ import java.util.List;
 @Repository
 public interface StaffPayrollDetailsRepository extends JpaRepository<StaffPayrollDetails, Long> {
     StaffPayrollDetails findByStaffId(Long staffId);
+    List<StaffPayrollDetails> findByStaffIdIn(java.util.Collection<Long> staffIds);
 }

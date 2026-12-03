@@ -236,11 +236,32 @@ public class SubjectAttendanceService {
 
         Long markedBy = resolveCurrentStaffOrUserId();
 
-        List<SubjectAttendanceResponse> responses = new ArrayList<>();
+        List<Long> entryStudentIds = request.entries().stream()
+                .map(BulkSubjectAttendanceRequest.SubjectAttendanceEntry::studentId)
+                .toList();
+        java.util.Map<Long, Student> studentsById = new java.util.HashMap<>();
+        if (!entryStudentIds.isEmpty()) {
+            studentRepository.findByIdInAndSchoolId(entryStudentIds, effectiveSchoolId)
+                    .forEach(s -> studentsById.put(s.getId(), s));
+        }
 
+        java.util.Map<Long, SubjectAttendance> existingByStudentId = new java.util.HashMap<>();
+        if (request.timetableEntryId() != null && !entryStudentIds.isEmpty()) {
+            subjectAttendanceRepository.findBySchoolIdAndStudentIdInAndSubjectIdAndAttendanceDateAndTimetableEntryId(
+                    effectiveSchoolId, entryStudentIds, subject.getId(), request.attendanceDate(), request.timetableEntryId())
+                    .forEach(sa -> {
+                        if (sa.getStudent() != null && sa.getStudent().getId() != null) {
+                            existingByStudentId.put(sa.getStudent().getId(), sa);
+                        }
+                    });
+        }
+
+        List<SubjectAttendance> toSave = new ArrayList<>(request.entries().size());
         for (BulkSubjectAttendanceRequest.SubjectAttendanceEntry entry : request.entries()) {
-            Student student = studentRepository.findByIdAndSchoolId(entry.studentId(), effectiveSchoolId)
-                    .orElseThrow(() -> new ResourceNotFoundException("Student not found for id: " + entry.studentId()));
+            Student student = studentsById.get(entry.studentId());
+            if (student == null) {
+                throw new ResourceNotFoundException("Student not found for id: " + entry.studentId());
+            }
 
             if (student.getSchoolClass() != null && !student.getSchoolClass().getId().equals(request.classId())) {
                 throw new BadRequestException("Student with id " + entry.studentId() + " does not belong to class " + request.classId());
@@ -249,11 +270,7 @@ public class SubjectAttendanceService {
                 throw new BadRequestException("Student with id " + entry.studentId() + " does not belong to section " + request.sectionId());
             }
 
-            SubjectAttendance attendance = (request.timetableEntryId() != null)
-                    ? subjectAttendanceRepository.findBySchoolIdAndStudentIdAndSubjectIdAndAttendanceDateAndTimetableEntryId(
-                            effectiveSchoolId, student.getId(), subject.getId(), request.attendanceDate(), request.timetableEntryId())
-                    .orElse(new SubjectAttendance())
-                    : new SubjectAttendance();
+            SubjectAttendance attendance = existingByStudentId.getOrDefault(student.getId(), new SubjectAttendance());
 
             attendance.setSchool(school);
             attendance.setStudent(student);
@@ -265,11 +282,22 @@ public class SubjectAttendanceService {
             attendance.setStatus(entry.status());
             attendance.setRemarks(entry.remarks());
             attendance.setMarkedBy(markedBy);
+            toSave.add(attendance);
+        }
 
-            SubjectAttendance saved = subjectAttendanceRepository.save(attendance);
-            dispatchSubjectAttendanceAlert(effectiveSchoolId, student, subject, saved);
+        List<SubjectAttendance> savedList = subjectAttendanceRepository.saveAll(toSave);
+        List<SubjectAttendanceResponse> responses = new ArrayList<>(savedList.size());
+        for (SubjectAttendance saved : savedList) {
             responses.add(toResponse(saved));
         }
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            for (SubjectAttendance saved : savedList) {
+                try {
+                    dispatchSubjectAttendanceAlert(effectiveSchoolId, saved.getStudent(), subject, saved);
+                } catch (Exception ignored) {
+                }
+            }
+        });
 
         return responses;
     }

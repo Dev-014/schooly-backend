@@ -65,28 +65,29 @@ public class DashboardService {
         this.authContextService = authContextService;
     }
 
+    private static final long KPI_CACHE_TTL_MS = 30_000L;
+    private record CachedKpi(DashboardKpiResponse data, long expiresAt) {}
+    private final java.util.concurrent.ConcurrentHashMap<Long, CachedKpi> kpiCache = new java.util.concurrent.ConcurrentHashMap<>();
+
     public DashboardKpiResponse getKpis(Long schoolId) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
+        long now = System.currentTimeMillis();
+        CachedKpi cached = kpiCache.get(effectiveSchoolId);
+        if (cached != null && cached.expiresAt() > now) {
+            return cached.data();
+        }
+
         long studentTotal = studentRepository.countBySchoolId(effectiveSchoolId);
         long staffTotal = staffRepository.countBySchoolId(effectiveSchoolId);
         LocalDate today = LocalDate.now();
         int currentMonth = today.getMonthValue();
         int currentYear = today.getYear();
 
-        long studentPresent = attendanceRepository.countBySchoolIdAndAttendanceDateAndStatus(
-                effectiveSchoolId, today, "PRESENT"
-        ) + attendanceRepository.countBySchoolIdAndAttendanceDateAndStatus(
-                effectiveSchoolId, today, "LATE"
-        ) + attendanceRepository.countBySchoolIdAndAttendanceDateAndStatus(
-                effectiveSchoolId, today, "HALF_DAY"
-        );
-        long staffPresent = staffAttendanceRepository.countBySchoolIdAndAttendanceDateAndStatus(
-                effectiveSchoolId, today, "PRESENT"
-        ) + staffAttendanceRepository.countBySchoolIdAndAttendanceDateAndStatus(
-                effectiveSchoolId, today, "LATE"
-        ) + staffAttendanceRepository.countBySchoolIdAndAttendanceDateAndStatus(
-                effectiveSchoolId, today, "HALF_DAY"
-        );
+        List<String> presentStatuses = List.of("PRESENT", "LATE", "HALF_DAY");
+        long studentPresent = attendanceRepository.countBySchoolIdAndAttendanceDateAndStatusIn(
+                effectiveSchoolId, today, presentStatuses);
+        long staffPresent = staffAttendanceRepository.countBySchoolIdAndAttendanceDateAndStatusIn(
+                effectiveSchoolId, today, presentStatuses);
 
         BigDecimal monthlyCollection = paymentRepository.sumAmountBySchoolAndMonthAndYear(
                 effectiveSchoolId, currentMonth, currentYear
@@ -122,7 +123,7 @@ public class DashboardService {
             collectionTrend = "+100%";
         }
 
-        return new DashboardKpiResponse(
+        DashboardKpiResponse response = new DashboardKpiResponse(
                 monthlyCollection,
                 monthlyExpense,
                 monthlyExpense,
@@ -134,6 +135,8 @@ public class DashboardService {
                 collectionTrend,
                 monthlyIncome
         );
+        kpiCache.put(effectiveSchoolId, new CachedKpi(response, now + KPI_CACHE_TTL_MS));
+        return response;
     }
 
     public List<CollectionExpensePointResponse> getCollectionVsExpense(Long schoolId, int year) {
@@ -285,16 +288,6 @@ public class DashboardService {
 
         // 1. Students with birthday today
         List<Student> students = studentRepository.findStudentsWithBirthdayToday(effectiveSchoolId, month, day);
-        if (students == null || students.isEmpty()) {
-            List<Student> allStudents = studentRepository.findBySchoolId(effectiveSchoolId);
-            if (allStudents != null && !allStudents.isEmpty()) {
-                students = allStudents.stream()
-                        .filter(s -> s.getDateOfBirth() != null &&
-                                s.getDateOfBirth().getMonthValue() == month &&
-                                s.getDateOfBirth().getDayOfMonth() == day)
-                        .toList();
-            }
-        }
         if (students != null) {
             for (Student s : students) {
                 String name = (s.getFirstName() != null ? s.getFirstName() + " " : "") +

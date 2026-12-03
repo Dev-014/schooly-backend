@@ -27,6 +27,7 @@ import com.school.erp.security.AuthContextHolder;
 import com.school.erp.security.AuthenticatedUser;
 import com.school.erp.service.notification.FcmPushService;
 import com.school.erp.service.notification.NotificationService;
+import com.school.erp.service.notification.NotificationSseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -52,6 +53,22 @@ public class NotificationServiceImpl implements NotificationService {
     private final ClassTeacherAssignmentRepository classTeacherAssignmentRepository;
     private final UserAssignmentRepository userAssignmentRepository;
     private final FcmPushService fcmPushService;
+    private final NotificationSseService notificationSseService;
+
+    private void pushSse(List<Notification> notifications) {
+        if (notifications == null || notifications.isEmpty()) {
+            return;
+        }
+        for (Notification n : notifications) {
+            if (n.getUserId() != null) {
+                notificationSseService.sendToUser(n.getUserId(), Map.of(
+                        "id", n.getId() != null ? n.getId() : 0L,
+                        "type", n.getNotificationType() != null ? n.getNotificationType().name() : "",
+                        "title", n.getTitle() != null ? n.getTitle() : ""
+                ));
+            }
+        }
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -295,6 +312,7 @@ public class NotificationServiceImpl implements NotificationService {
 
         Notification saved = notificationRepository.save(notification);
         fcmPushService.sendPushNotifications(List.of(saved));
+        pushSse(List.of(saved));
         log.info("Dispatched notification [{}] to user [{}] ({}) for school [{}]",
                 notificationType, recipientUserId, notification.getTargetRole(), schoolId);
         return saved;
@@ -372,6 +390,7 @@ public class NotificationServiceImpl implements NotificationService {
 
         List<Notification> saved = notificationRepository.saveAll(toSave);
         fcmPushService.sendPushNotifications(saved);
+        pushSse(saved);
         log.info("Broadcasted notification [{}] to {} users in role [{}] for school [{}]",
                 notificationType, saved.size(), roleStr, schoolId);
         return saved;
@@ -454,6 +473,7 @@ public class NotificationServiceImpl implements NotificationService {
             if (!toSave.isEmpty()) {
                 List<Notification> saved = notificationRepository.saveAll(toSave);
                 fcmPushService.sendPushNotifications(saved);
+        pushSse(saved);
             }
         } catch (Exception e) {
             log.warn("Failed to notify student/parents for studentId={}: {}", student.getId(), e.getMessage());
@@ -494,19 +514,37 @@ public class NotificationServiceImpl implements NotificationService {
 
             if (includeStudents) {
                 Set<Long> studentUserIds = new LinkedHashSet<>();
+                List<Student> missingUserStudents = new ArrayList<>();
+                Set<String> admissionPhones = new LinkedHashSet<>();
                 for (Student s : students) {
-                    Long uid = s.getUserId();
-                    if (uid == null && s.getAdmissionNo() != null && !s.getAdmissionNo().isBlank()) {
-                        userRepository.findByPhone(s.getAdmissionNo().trim()).ifPresent(u -> {
+                    if (s.getUserId() != null) {
+                        studentUserIds.add(s.getUserId());
+                    } else if (s.getAdmissionNo() != null && !s.getAdmissionNo().isBlank()) {
+                        missingUserStudents.add(s);
+                        admissionPhones.add(s.getAdmissionNo().trim());
+                    }
+                }
+                if (!admissionPhones.isEmpty()) {
+                    Map<String, User> usersByPhone = new HashMap<>();
+                    for (User u : userRepository.findByPhoneIn(admissionPhones)) {
+                        if (u.getPhone() != null) {
+                            usersByPhone.put(u.getPhone().trim(), u);
+                        }
+                    }
+                    List<Student> toUpdate = new ArrayList<>();
+                    for (Student s : missingUserStudents) {
+                        User u = usersByPhone.get(s.getAdmissionNo().trim());
+                        if (u != null) {
                             studentUserIds.add(u.getId());
-                            try {
-                                s.setUserId(u.getId());
-                                studentRepository.save(s);
-                            } catch (Exception ignored) {
-                            }
-                        });
-                    } else if (uid != null) {
-                        studentUserIds.add(uid);
+                            s.setUserId(u.getId());
+                            toUpdate.add(s);
+                        }
+                    }
+                    if (!toUpdate.isEmpty()) {
+                        try {
+                            studentRepository.saveAll(toUpdate);
+                        } catch (Exception ignored) {
+                        }
                     }
                 }
                 for (Long uid : studentUserIds) {
@@ -522,12 +560,27 @@ public class NotificationServiceImpl implements NotificationService {
                     studentParentRepository.findByIdStudentIdIn(studentIds).forEach(sp -> {
                         if (sp.getParentUser() != null && sp.getParentUser().getId() != null) {
                             parentUserIds.add(sp.getParentUser().getId());
+                        } else if (sp.getId() != null && sp.getId().getParentUserId() != null) {
+                            parentUserIds.add(sp.getId().getParentUserId());
                         }
                     });
                 }
                 if (parentUserIds.isEmpty()) {
+                    Set<String> fallbackPhones = new LinkedHashSet<>();
+                    Set<String> fallbackEmails = new LinkedHashSet<>();
                     for (Student s : students) {
-                        parentUserIds.addAll(resolveParentUserIdsForStudent(s));
+                        for (String phone : Arrays.asList(s.getGuardianPhone(), s.getFatherPhone(), s.getMotherPhone())) {
+                            if (phone != null && !phone.isBlank()) fallbackPhones.add(phone.trim());
+                        }
+                        for (String email : Arrays.asList(s.getGuardianEmail(), s.getFatherEmail(), s.getMotherEmail())) {
+                            if (email != null && !email.isBlank()) fallbackEmails.add(email.trim());
+                        }
+                    }
+                    if (!fallbackPhones.isEmpty()) {
+                        userRepository.findByPhoneIn(fallbackPhones).forEach(u -> parentUserIds.add(u.getId()));
+                    }
+                    if (!fallbackEmails.isEmpty()) {
+                        userRepository.findByEmailIn(fallbackEmails).forEach(u -> parentUserIds.add(u.getId()));
                     }
                 }
                 for (Long pid : parentUserIds) {
@@ -547,6 +600,7 @@ public class NotificationServiceImpl implements NotificationService {
             if (!toSave.isEmpty()) {
                 List<Notification> saved = notificationRepository.saveAll(toSave);
                 fcmPushService.sendPushNotifications(saved);
+        pushSse(saved);
             }
         } catch (Exception e) {
             log.warn("Failed to notify class/section classId={} sectionId={}: {}", classId, sectionId, e.getMessage());
@@ -587,6 +641,7 @@ public class NotificationServiceImpl implements NotificationService {
                     .toList();
             List<Notification> saved = notificationRepository.saveAll(toSave);
             fcmPushService.sendPushNotifications(saved);
+        pushSse(saved);
         } catch (Exception e) {
             log.warn("Failed to notify class teachers for studentId={}: {}", student.getId(), e.getMessage());
         }
@@ -687,16 +742,20 @@ public class NotificationServiceImpl implements NotificationService {
             }
         }
         if (parentUserIds.isEmpty()) {
-            // Fallback lookup by guardian/father/mother phone or email
+            // Fallback lookup by guardian/father/mother phone or email (batched)
+            Set<String> phones = new LinkedHashSet<>();
             for (String phone : Arrays.asList(student.getGuardianPhone(), student.getFatherPhone(), student.getMotherPhone())) {
-                if (phone != null && !phone.isBlank()) {
-                    userRepository.findByPhone(phone.trim()).ifPresent(u -> parentUserIds.add(u.getId()));
-                }
+                if (phone != null && !phone.isBlank()) phones.add(phone.trim());
             }
+            if (!phones.isEmpty()) {
+                userRepository.findByPhoneIn(phones).forEach(u -> parentUserIds.add(u.getId()));
+            }
+            Set<String> emails = new LinkedHashSet<>();
             for (String email : Arrays.asList(student.getGuardianEmail(), student.getFatherEmail(), student.getMotherEmail())) {
-                if (email != null && !email.isBlank()) {
-                    userRepository.findByEmail(email.trim()).ifPresent(u -> parentUserIds.add(u.getId()));
-                }
+                if (email != null && !email.isBlank()) emails.add(email.trim());
+            }
+            if (!emails.isEmpty()) {
+                userRepository.findByEmailIn(emails).forEach(u -> parentUserIds.add(u.getId()));
             }
         }
         return parentUserIds;

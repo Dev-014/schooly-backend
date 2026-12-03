@@ -33,9 +33,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -202,21 +206,33 @@ public class ExamAdmitCardService {
         School school = schoolRepository.findById(schoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("School not found with id: " + schoolId));
 
-        List<ExamAdmitCard> savedCards = studentsToProcess.stream().map(student -> {
-            ExamAdmitCard card = examAdmitCardRepository
-                    .findBySchoolIdAndExamSetupIdAndStudentId(schoolId, setup.getId(), student.getId())
-                    .orElseGet(() -> {
-                        ExamAdmitCard c = new ExamAdmitCard();
-                        c.setSchool(school);
-                        c.setExamSetup(setup);
-                        c.setStudent(student);
-                        c.setSchoolClass(student.getSchoolClass());
-                        if (student.getSectionId() != null) {
-                            c.setSection(sectionRepository.findById(student.getSectionId()).orElse(null));
-                        }
-                        c.setRollNumber(student.getRollNumber());
-                        return c;
-                    });
+        Map<Long, ExamAdmitCard> existingCardsByStudentId = examAdmitCardRepository
+                .findBySchoolIdAndExamSetupId(schoolId, setup.getId()).stream()
+                .filter(c -> c.getStudent() != null && c.getStudent().getId() != null)
+                .collect(Collectors.toMap(c -> c.getStudent().getId(), c -> c, (a, b) -> a));
+
+        Set<Long> sectionIds = studentsToProcess.stream()
+                .map(Student::getSectionId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, com.school.erp.entity.academic.Section> sectionMap = new HashMap<>();
+        if (!sectionIds.isEmpty()) {
+            sectionRepository.findAllById(sectionIds).forEach(sec -> sectionMap.put(sec.getId(), sec));
+        }
+
+        List<ExamAdmitCard> cardsToSave = studentsToProcess.stream().map(student -> {
+            ExamAdmitCard card = existingCardsByStudentId.get(student.getId());
+            if (card == null) {
+                card = new ExamAdmitCard();
+                card.setSchool(school);
+                card.setExamSetup(setup);
+                card.setStudent(student);
+                card.setSchoolClass(student.getSchoolClass());
+                if (student.getSectionId() != null) {
+                    card.setSection(sectionMap.get(student.getSectionId()));
+                }
+                card.setRollNumber(student.getRollNumber());
+            }
 
             card.setStatus("GENERATED");
             card.setGeneratedAt(LocalDateTime.now());
@@ -229,9 +245,14 @@ public class ExamAdmitCardService {
             if (request.getTemplateName() != null) {
                 card.setTemplateName(request.getTemplateName());
             }
-            ExamAdmitCard saved = examAdmitCardRepository.save(card);
+            return card;
+        }).collect(Collectors.toList());
 
-            if (notificationService != null) {
+        List<ExamAdmitCard> savedCards = examAdmitCardRepository.saveAll(cardsToSave);
+
+        if (notificationService != null) {
+            for (ExamAdmitCard saved : savedCards) {
+                Student student = saved.getStudent();
                 notificationService.notifyStudentAndParents(
                         schoolId,
                         student,
@@ -244,7 +265,7 @@ public class ExamAdmitCardService {
                         "EXAM_ADMIT_CARD",
                         String.valueOf(saved.getId()),
                         Map.of(
-                                "admitCardId", saved.getId(),
+                                "admitCardId", saved.getId() != null ? saved.getId() : 0L,
                                 "cardNumber", saved.getCardNumber(),
                                 "examSetupId", setup.getId(),
                                 "examName", setup.getName(),
@@ -252,9 +273,7 @@ public class ExamAdmitCardService {
                         )
                 );
             }
-
-            return saved;
-        }).collect(Collectors.toList());
+        }
 
         return savedCards.stream().map(this::mapToRosterItem).collect(Collectors.toList());
     }
@@ -399,22 +418,40 @@ public class ExamAdmitCardService {
     }
 
     private void syncStudentsToRoster(ExamSetup setup, List<Student> students) {
+        if (students == null || students.isEmpty()) {
+            return;
+        }
         Long schoolId = setup.getSchool().getId();
         School school = setup.getSchool();
+
+        Map<Long, ExamAdmitCard> existingByStudentId = examAdmitCardRepository
+                .findBySchoolIdAndExamSetupId(schoolId, setup.getId()).stream()
+                .filter(c -> c.getStudent() != null && c.getStudent().getId() != null)
+                .collect(Collectors.toMap(c -> c.getStudent().getId(), c -> c, (a, b) -> a));
+
+        Set<Long> sectionIds = students.stream()
+                .map(Student::getSectionId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, com.school.erp.entity.academic.Section> sectionMap = new HashMap<>();
+        if (!sectionIds.isEmpty()) {
+            sectionRepository.findAllById(sectionIds).forEach(sec -> sectionMap.put(sec.getId(), sec));
+        }
+
+        List<ExamAdmitCard> toSave = new ArrayList<>();
         for (Student student : students) {
             if (student.getSchoolClass() == null) {
                 continue;
             }
-            Optional<ExamAdmitCard> existing = examAdmitCardRepository
-                    .findBySchoolIdAndExamSetupIdAndStudentId(schoolId, setup.getId(), student.getId());
-            if (existing.isEmpty()) {
-                ExamAdmitCard card = new ExamAdmitCard();
+            ExamAdmitCard card = existingByStudentId.get(student.getId());
+            if (card == null) {
+                card = new ExamAdmitCard();
                 card.setSchool(school);
                 card.setExamSetup(setup);
                 card.setStudent(student);
                 card.setSchoolClass(student.getSchoolClass());
                 if (student.getSectionId() != null) {
-                    card.setSection(sectionRepository.findById(student.getSectionId()).orElse(null));
+                    card.setSection(sectionMap.get(student.getSectionId()));
                 }
                 card.setRollNumber(student.getRollNumber());
                 String identifier = (student.getAdmissionNo() != null && !student.getAdmissionNo().isBlank())
@@ -422,9 +459,8 @@ public class ExamAdmitCardService {
                         : String.valueOf(student.getId());
                 card.setCardNumber("AC-" + schoolId + "-" + setup.getId() + "-" + identifier);
                 card.setStatus("PENDING");
-                examAdmitCardRepository.save(card);
+                toSave.add(card);
             } else {
-                ExamAdmitCard card = existing.get();
                 boolean changed = false;
                 if (card.getSchoolClass() == null || !card.getSchoolClass().getId().equals(student.getSchoolClass().getId())) {
                     card.setSchoolClass(student.getSchoolClass());
@@ -432,9 +468,7 @@ public class ExamAdmitCardService {
                 }
                 Long cardSecId = card.getSection() != null ? card.getSection().getId() : null;
                 if (!java.util.Objects.equals(cardSecId, student.getSectionId())) {
-                    card.setSection(student.getSectionId() != null
-                            ? sectionRepository.findById(student.getSectionId()).orElse(null)
-                            : null);
+                    card.setSection(student.getSectionId() != null ? sectionMap.get(student.getSectionId()) : null);
                     changed = true;
                 }
                 if (student.getRollNumber() != null && !student.getRollNumber().equals(card.getRollNumber())) {
@@ -442,9 +476,12 @@ public class ExamAdmitCardService {
                     changed = true;
                 }
                 if (changed) {
-                    examAdmitCardRepository.save(card);
+                    toSave.add(card);
                 }
             }
+        }
+        if (!toSave.isEmpty()) {
+            examAdmitCardRepository.saveAll(toSave);
         }
     }
 

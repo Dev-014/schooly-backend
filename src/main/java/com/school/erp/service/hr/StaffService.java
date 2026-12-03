@@ -116,8 +116,7 @@ public class StaffService {
     public StaffResponse getStaffById(Long id, Long schoolId) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
         Staff staff = findStaff(id, effectiveSchoolId);
-        String assignment = classTeacherAssignmentRepository.findBySchoolIdAndStatus(effectiveSchoolId, "ACTIVE").stream()
-                .filter(a -> a.getStaff().getId().equals(staff.getId()))
+        String assignment = classTeacherAssignmentRepository.findBySchoolIdAndStaffIdAndStatus(effectiveSchoolId, staff.getId(), "ACTIVE").stream()
                 .map(a -> {
                     String name = a.getSchoolClass().getName();
                     if (a.getSection() != null) {
@@ -256,8 +255,7 @@ public class StaffService {
         School school = getSchool(effectiveSchoolId);
         mapRequestToEntity(staff, request, school);
         
-        String assignment = classTeacherAssignmentRepository.findBySchoolIdAndStatus(effectiveSchoolId, "ACTIVE").stream()
-                .filter(a -> a.getStaff().getId().equals(staff.getId()))
+        String assignment = classTeacherAssignmentRepository.findBySchoolIdAndStaffIdAndStatus(effectiveSchoolId, staff.getId(), "ACTIVE").stream()
                 .map(a -> {
                     String name = a.getSchoolClass().getName();
                     if (a.getSection() != null) {

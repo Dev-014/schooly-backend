@@ -87,13 +87,14 @@ public class StudentService {
 
     public org.springframework.data.domain.Page<StudentResponse> getAllStudents(
             Long schoolId, Long classId, Long sectionId, String search, org.springframework.data.domain.Pageable pageable) {
-        List<StudentResponse> all = getAllStudents(schoolId, classId, sectionId, search);
-        int start = (int) pageable.getOffset();
-        if (start >= all.size()) {
-            return new org.springframework.data.domain.PageImpl<>(List.of(), pageable, all.size());
-        }
-        int end = Math.min(start + pageable.getPageSize(), all.size());
-        return new org.springframework.data.domain.PageImpl<>(all.subList(start, end), pageable, all.size());
+        Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
+        entitlementService.enforceModuleAccess(effectiveSchoolId, "STUDENT_INFO");
+        String cleanSearch = (search != null && !search.trim().isEmpty()) ? search.trim() : null;
+        org.springframework.data.domain.Page<Student> page =
+                studentRepository.findBySchoolIdAndSearchAndClassIdAndSectionId(
+                        effectiveSchoolId, cleanSearch, classId, sectionId, pageable);
+        List<StudentResponse> content = toResponses(page.getContent());
+        return new org.springframework.data.domain.PageImpl<>(content, pageable, page.getTotalElements());
     }
 
     public String exportStudentsCsv(Long schoolId, Long classId, Long sectionId, String search) {
@@ -160,9 +161,7 @@ public class StudentService {
             }).toList();
         }
 
-        return students.stream()
-                .map(this::toResponse)
-                .toList();
+        return toResponses(students);
     }
 
     public StudentResponse getStudentById(Long id, Long schoolId) {
@@ -422,6 +421,24 @@ public class StudentService {
         }
     }
 
+    private List<StudentResponse> toResponses(List<Student> students) {
+        if (students.isEmpty()) {
+            return List.of();
+        }
+        java.util.Set<Long> sectionIds = students.stream()
+                .map(Student::getSectionId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, String> sectionNames = new java.util.HashMap<>();
+        if (!sectionIds.isEmpty()) {
+            sectionRepository.findAllById(sectionIds)
+                    .forEach(sec -> sectionNames.put(sec.getId(), sec.getName()));
+        }
+        return students.stream()
+                .map(s -> toResponse(s, s.getSectionId() != null ? sectionNames.get(s.getSectionId()) : null))
+                .toList();
+    }
+
     private StudentResponse toResponse(Student student) {
         String sectionName = null;
         if (student.getSectionId() != null) {
@@ -429,6 +446,10 @@ public class StudentService {
                     .map(com.school.erp.entity.academic.Section::getName)
                     .orElse(null);
         }
+        return toResponse(student, sectionName);
+    }
+
+    private StudentResponse toResponse(Student student, String sectionName) {
         return new StudentResponse(
                 student.getId(),
                 student.getUserId(),
