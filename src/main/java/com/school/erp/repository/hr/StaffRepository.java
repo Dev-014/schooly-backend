@@ -21,4 +21,14 @@ public interface StaffRepository extends JpaRepository<Staff, Long> {
     Optional<Staff> findByUserId(Long userId);
 
     long countBySchoolId(Long schoolId);
+
+    @org.springframework.data.jpa.repository.Query(
+            "SELECT s FROM Staff s WHERE s.school.id = :schoolId AND s.dateOfBirth IS NOT NULL " +
+            "AND extract(month from s.dateOfBirth) = :month AND extract(day from s.dateOfBirth) = :day"
+    )
+    List<Staff> findStaffWithBirthdayToday(
+            @org.springframework.data.repository.query.Param("schoolId") Long schoolId,
+            @org.springframework.data.repository.query.Param("month") int month,
+            @org.springframework.data.repository.query.Param("day") int day
+    );
 }

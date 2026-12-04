@@ -69,6 +69,7 @@ public class SchoolService {
     @Transactional
     @org.springframework.cache.annotation.CacheEvict(value = com.school.erp.config.CacheConfig.CACHE_SCHOOL_STATUS, key = "#id")
     public SchoolResponse updateSchool(Long id, SchoolRequest request) {
+        com.school.erp.security.JwtAuthenticationFilter.invalidateSchoolCache(id);
         School school = findSchool(id);
         mapRequestToEntity(school, request);
         return toResponse(schoolRepository.save(school));
@@ -77,6 +78,7 @@ public class SchoolService {
     @Transactional
     @org.springframework.cache.annotation.CacheEvict(value = com.school.erp.config.CacheConfig.CACHE_SCHOOL_STATUS, key = "#id")
     public void deleteSchool(Long id) {
+        com.school.erp.security.JwtAuthenticationFilter.invalidateSchoolCache(id);
         School school = findSchool(id);
         schoolRepository.delete(school);
     }

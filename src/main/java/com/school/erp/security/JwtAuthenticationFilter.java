@@ -22,6 +22,27 @@ import java.util.stream.Collectors;
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
+    private static final long STATUS_CACHE_TTL_MS = 60_000L;
+    private static final int MAX_STATUS_CACHE_ENTRIES = 5_000;
+    private record CachedFlag(boolean value, long expiresAt) {}
+    private static final java.util.concurrent.ConcurrentHashMap<Long, CachedFlag> USER_ACTIVE_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<Long, CachedFlag> SCHOOL_SUSPENDED_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static void invalidateUserCache(Long userId) {
+        if (userId != null) USER_ACTIVE_CACHE.remove(userId);
+    }
+
+    public static void invalidateSchoolCache(Long schoolId) {
+        if (schoolId != null) SCHOOL_SUSPENDED_CACHE.remove(schoolId);
+    }
+
+    public static void clearStatusCaches() {
+        USER_ACTIVE_CACHE.clear();
+        SCHOOL_SUSPENDED_CACHE.clear();
+    }
+
     private final JwtUtil jwtUtil;
     private final ObjectMapper objectMapper;
     private final org.springframework.beans.factory.ObjectProvider<com.school.erp.service.superadmin.SchoolService> schoolServiceProvider;
@@ -66,11 +87,26 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String token = header.substring(7);
             AuthenticatedUser authenticatedUser = jwtUtil.parseAccessToken(token);
 
+            long now = System.currentTimeMillis();
             if (authenticatedUser.userId() != null) {
                 com.school.erp.repository.auth.UserRepository userRepo = userRepositoryProvider.getIfAvailable();
                 if (userRepo != null) {
-                    var userOpt = userRepo.findById(authenticatedUser.userId());
-                    if (userOpt.isPresent() && userOpt.get().getStatus() != null && !"ACTIVE".equalsIgnoreCase(userOpt.get().getStatus())) {
+                    Long uid = authenticatedUser.userId();
+                    CachedFlag cachedUser = USER_ACTIVE_CACHE.get(uid);
+                    boolean isActive;
+                    if (cachedUser != null && cachedUser.expiresAt() > now) {
+                        isActive = cachedUser.value();
+                    } else {
+                        var userOpt = userRepo.findById(uid);
+                        isActive = userOpt.isEmpty()
+                                || userOpt.get().getStatus() == null
+                                || "ACTIVE".equalsIgnoreCase(userOpt.get().getStatus());
+                        if (USER_ACTIVE_CACHE.size() > MAX_STATUS_CACHE_ENTRIES) {
+                            USER_ACTIVE_CACHE.clear();
+                        }
+                        USER_ACTIVE_CACHE.put(uid, new CachedFlag(isActive, now + STATUS_CACHE_TTL_MS));
+                    }
+                    if (!isActive) {
                         throw new UnauthorizedException("User account is inactive");
                     }
                 }
@@ -78,11 +114,25 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             if (authenticatedUser.schoolId() != null) {
                 com.school.erp.service.superadmin.SchoolService schoolService = schoolServiceProvider.getIfAvailable();
-                if (schoolService != null && schoolService.isSchoolSuspended(authenticatedUser.schoolId())) {
-                    response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                    response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-                    objectMapper.writeValue(response.getWriter(), ApiResponse.error("SCHOOL_SUSPENDED"));
-                    return;
+                if (schoolService != null) {
+                    Long sid = authenticatedUser.schoolId();
+                    CachedFlag cachedSchool = SCHOOL_SUSPENDED_CACHE.get(sid);
+                    boolean isSuspended;
+                    if (cachedSchool != null && cachedSchool.expiresAt() > now) {
+                        isSuspended = cachedSchool.value();
+                    } else {
+                        isSuspended = schoolService.isSchoolSuspended(sid);
+                        if (SCHOOL_SUSPENDED_CACHE.size() > MAX_STATUS_CACHE_ENTRIES) {
+                            SCHOOL_SUSPENDED_CACHE.clear();
+                        }
+                        SCHOOL_SUSPENDED_CACHE.put(sid, new CachedFlag(isSuspended, now + STATUS_CACHE_TTL_MS));
+                    }
+                    if (isSuspended) {
+                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                        objectMapper.writeValue(response.getWriter(), ApiResponse.error("SCHOOL_SUSPENDED"));
+                        return;
+                    }
                 }
             }
 

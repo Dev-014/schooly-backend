@@ -3,6 +3,7 @@ package com.school.erp.controller.common;
 import com.school.erp.dto.dashboard.CollectionExpensePointResponse;
 import com.school.erp.dto.dashboard.DashboardBreakdownResponse;
 import com.school.erp.dto.dashboard.DashboardKpiResponse;
+import com.school.erp.dto.dashboard.DashboardOverviewResponse;
 import com.school.erp.security.AuthFilterConfig;
 import com.school.erp.security.JwtAuthenticationFilter;
 import com.school.erp.service.auth.AuthorizationService;
@@ -134,6 +135,41 @@ class DashboardControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("success"))
                 .andExpect(jsonPath("$.data[0].month").value("JAN"));
+    }
+
+    @Test
+    void testGetOverviewReturnsSingleCombinedPayload() throws Exception {
+        var kpis = new DashboardKpiResponse(
+                new BigDecimal("10400.00"),
+                BigDecimal.ZERO,
+                BigDecimal.ZERO,
+                0,
+                0,
+                14,
+                0,
+                1326,
+                "-86.0%",
+                BigDecimal.ZERO
+        );
+        var overview = new DashboardOverviewResponse(
+                kpis,
+                List.of(new CollectionExpensePointResponse("DEC", new BigDecimal("10400.00"), BigDecimal.ZERO)),
+                List.of(new DashboardBreakdownResponse.EarningModeItem("Online", new BigDecimal("26800.00"), 18.3)),
+                List.of(new DashboardBreakdownResponse.FeeDistributionItem("Tuition Fee", new BigDecimal("45000.00"), 80.4)),
+                List.of(new DashboardBreakdownResponse.ClassDistributionItem(28L, "Grade 1", 120L, 9.0)),
+                List.of(new DashboardBreakdownResponse.StudentBirthdayItem(374L, "Meera Patel", "Grade 3", "2017-12-04"))
+        );
+        when(dashboardService.getOverview(any(), any())).thenReturn(overview);
+
+        mockMvc.perform(get("/api/dashboard/overview").param("schoolId", "1000").param("year", "2026"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("success"))
+                .andExpect(jsonPath("$.data.kpis.studentTotal").value(1326))
+                .andExpect(jsonPath("$.data.collectionVsExpenses[0].month").value("DEC"))
+                .andExpect(jsonPath("$.data.earningModes[0].mode").value("Online"))
+                .andExpect(jsonPath("$.data.feeDistribution[0].category").value("Tuition Fee"))
+                .andExpect(jsonPath("$.data.classDistribution[0].className").value("Grade 1"))
+                .andExpect(jsonPath("$.data.studentBirthdays[0].studentName").value("Meera Patel"));
     }
 }
 

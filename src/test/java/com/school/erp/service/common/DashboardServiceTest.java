@@ -173,4 +173,45 @@ class DashboardServiceTest {
         assertEquals("Alex Mercer", birthdays.get(0).studentName());
         assertEquals("Class 10-A", birthdays.get(0).className());
     }
+
+    @Test
+    void testGetOverviewViaSingleCteQuery() {
+        org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate jdbc =
+                org.mockito.Mockito.mock(org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(dashboardService, "jdbcTemplate", jdbc);
+
+        java.util.Map<String, Object> cteRow = java.util.Map.ofEntries(
+                java.util.Map.entry("student_total", 1326L),
+                java.util.Map.entry("new_admissions", 5L),
+                java.util.Map.entry("staff_total", 14L),
+                java.util.Map.entry("student_present", 1200L),
+                java.util.Map.entry("staff_present", 12L),
+                java.util.Map.entry("monthly_collection", new BigDecimal("50000.00")),
+                java.util.Map.entry("last_month_collection", new BigDecimal("25000.00")),
+                java.util.Map.entry("monthly_expense", new BigDecimal("10000.00")),
+                java.util.Map.entry("monthly_income", new BigDecimal("5000.00")),
+                java.util.Map.entry("pay_monthly_json", "{\"1\": 50000.00}"),
+                java.util.Map.entry("exp_monthly_json", "{\"1\": 10000.00}"),
+                java.util.Map.entry("inc_monthly_json", "{\"1\": 5000.00}"),
+                java.util.Map.entry("pay_modes_json", "[{\"mode\":\"UPI\",\"amount\":30000},{\"mode\":\"CASH\",\"amount\":20000}]"),
+                java.util.Map.entry("fee_dist_json", "[{\"category\":\"Tuition\",\"amount\":40000}]"),
+                java.util.Map.entry("class_dist_json", "[{\"classId\":1,\"className\":\"Grade 1\",\"studentCount\":120}]"),
+                java.util.Map.entry("bday_dist_json", "[{\"studentId\":10,\"studentName\":\"Meera\",\"className\":\"Grade 1\",\"dateOfBirth\":\"2018-12-04\"}]")
+        );
+        when(jdbc.queryForMap(anyString(), any(org.springframework.jdbc.core.namedparam.SqlParameterSource.class)))
+                .thenReturn(cteRow);
+
+        var overview = dashboardService.getOverview(1000L, 2026);
+
+        assertEquals(1326L, overview.kpis().studentTotal());
+        assertEquals("+100.0%", overview.kpis().collectionTrend());
+        assertEquals(12, overview.collectionVsExpenses().size());
+        assertEquals(new BigDecimal("55000.00"), overview.collectionVsExpenses().get(0).collected());
+        assertEquals(60.0, overview.earningModes().get(0).percentage());
+        assertEquals("Tuition", overview.feeDistribution().get(0).category());
+        assertEquals("Grade 1", overview.classDistribution().get(0).className());
+        assertEquals("Meera", overview.studentBirthdays().get(0).studentName());
+        org.mockito.Mockito.verify(jdbc, org.mockito.Mockito.times(1))
+                .queryForMap(anyString(), any(org.springframework.jdbc.core.namedparam.SqlParameterSource.class));
+    }
 }

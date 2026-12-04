@@ -5,6 +5,7 @@ import com.school.erp.dto.dashboard.ActivityFeedResponse;
 import com.school.erp.dto.dashboard.CollectionExpensePointResponse;
 import com.school.erp.dto.dashboard.DashboardBreakdownResponse;
 import com.school.erp.dto.dashboard.DashboardKpiResponse;
+import com.school.erp.dto.dashboard.DashboardOverviewResponse;
 import com.school.erp.service.common.DashboardService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,6 +23,17 @@ public class DashboardController {
 
     public DashboardController(DashboardService dashboardService) {
         this.dashboardService = dashboardService;
+    }
+
+    @GetMapping("/overview")
+    public ResponseEntity<ApiResponse<DashboardOverviewResponse>> getOverview(
+            @RequestParam(required = false) Long schoolId,
+            @RequestParam(required = false) Integer year
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                dashboardService.getOverview(schoolId, year),
+                "Dashboard overview fetched successfully"
+        ));
     }
 
     @GetMapping("/kpis")

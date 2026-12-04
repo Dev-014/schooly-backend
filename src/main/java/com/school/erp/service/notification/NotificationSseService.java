@@ -15,14 +15,24 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class NotificationSseService {
 
     private static final long SSE_TIMEOUT_MS = 30 * 60 * 1000L; // 30 minutes
+    private static final int MAX_EMITTERS_PER_USER = 3;
     private final Map<Long, List<SseEmitter>> emittersByUser = new ConcurrentHashMap<>();
 
     /**
      * Registers an SSE emitter for the given user and sends an initial connected event.
+     * Caps active emitters per user so leaked tabs never accumulate unbounded connections.
      */
     public SseEmitter subscribe(Long userId) {
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
-        emittersByUser.computeIfAbsent(userId, k -> new CopyOnWriteArrayList<>()).add(emitter);
+        List<SseEmitter> list = emittersByUser.computeIfAbsent(userId, k -> new CopyOnWriteArrayList<>());
+        while (list.size() >= MAX_EMITTERS_PER_USER) {
+            SseEmitter oldest = list.remove(0);
+            try {
+                oldest.complete();
+            } catch (Exception ignored) {
+            }
+        }
+        list.add(emitter);
 
         Runnable removeEmitter = () -> remove(userId, emitter);
         emitter.onCompletion(removeEmitter);
@@ -53,6 +63,23 @@ public class NotificationSseService {
                 emitter.send(SseEmitter.event().name("notification").data(payload));
             } catch (IOException ex) {
                 remove(userId, emitter);
+            }
+        }
+    }
+
+    @org.springframework.scheduling.annotation.Scheduled(fixedRate = 25_000L)
+    public void sendHeartbeat() {
+        if (emittersByUser.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<Long, List<SseEmitter>> entry : emittersByUser.entrySet()) {
+            Long userId = entry.getKey();
+            for (SseEmitter emitter : entry.getValue()) {
+                try {
+                    emitter.send(SseEmitter.event().comment("keepalive"));
+                } catch (Exception ex) {
+                    remove(userId, emitter);
+                }
             }
         }
     }

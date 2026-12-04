@@ -49,6 +49,11 @@ public class SecurityConfig {
             .csrf(csrf -> csrf.disable())
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
+                // Allow async & error dispatches (e.g., SseEmitter completions/heartbeats)
+                .dispatcherTypeMatchers(
+                    jakarta.servlet.DispatcherType.ASYNC,
+                    jakarta.servlet.DispatcherType.ERROR
+                ).permitAll()
                 // Public endpoints (e.g., auth, health, onboarding, students, staff, swagger, catalog)
                 .requestMatchers(
                     "/auth/**", "/api/v1/auth/**", "/onboarding/**", "/api/v1/onboarding/**",
