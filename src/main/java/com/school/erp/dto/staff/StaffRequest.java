@@ -10,10 +10,8 @@ import java.time.LocalDate;
 public record StaffRequest(
         Long userId,
         Long schoolId,
-        @NotNull(message = "departmentId is required")
         Long departmentId,
         String roleId,
-        @NotNull(message = "designationId is required")
         Long designationId,
         @NotNull(message = "joiningDate is required")
         LocalDate joiningDate,
@@ -44,6 +42,7 @@ public record StaffRequest(
         String contractType,
         String workShift,
         String location,
-        String notes
+        String notes,
+        Long reportingManagerId
 ) {
 }

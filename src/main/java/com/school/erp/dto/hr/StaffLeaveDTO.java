@@ -34,6 +34,9 @@ public class StaffLeaveDTO {
     private java.time.LocalDateTime approvedAt;
     private String rejectionReason;
     private String approverName;
+    private Integer currentApprovalLevel;
+    private BigDecimal unpaidDays;
+    private String nextApproverSummary;
 
     @JsonProperty("fromDate")
     public LocalDate getFromDate() {

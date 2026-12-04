@@ -126,6 +126,14 @@ public class HrStaffService {
         staff.setWorkShift(request.workShift());
         staff.setLocation(request.location());
         staff.setNotes(request.notes());
+        if (request.reportingManagerId() != null) {
+            if (staff.getId() != null && staff.getId().equals(request.reportingManagerId())) {
+                throw new IllegalArgumentException("A staff member cannot be their own reporting manager.");
+            }
+            staff.setReportingManagerId(request.reportingManagerId());
+        } else {
+            staff.setReportingManagerId(null);
+        }
     }
 
     @Transactional(readOnly = true)

@@ -256,7 +256,8 @@ public class StaffService {
                     response.maritalStatus(), response.fatherName(), response.motherName(),
                     response.emergencyContact(), response.currentAddress(), response.permanentAddress(),
                     response.qualification(), response.workExperience(), response.contractType(),
-                    response.workShift(), response.location(), response.notes()
+                    response.workShift(), response.location(), response.notes(),
+                    response.reportingManagerId(), response.reportingManagerName()
             );
         }
         
@@ -315,8 +316,12 @@ public class StaffService {
         if (request.userId() != null) {
             staff.setUserId(request.userId());
         }
-        staff.setDepartmentId(request.departmentId());
-        staff.setDesignationId(request.designationId());
+        if (request.departmentId() != null) {
+            staff.setDepartmentId(request.departmentId());
+        }
+        if (request.designationId() != null) {
+            staff.setDesignationId(request.designationId());
+        }
         staff.setJoiningDate(request.joiningDate());
         staff.setSalary(request.salary());
         staff.setStatus(request.status());
@@ -346,6 +351,35 @@ public class StaffService {
         staff.setWorkShift(request.workShift());
         staff.setLocation(request.location());
         staff.setNotes(request.notes());
+        Long managerId = request.reportingManagerId();
+        if (managerId != null) {
+            validateReportingManager(staff.getId(), managerId, school.getId());
+        }
+        staff.setReportingManagerId(managerId);
+    }
+
+    private void validateReportingManager(Long staffId, Long managerId, Long schoolId) {
+        if (staffId != null && staffId.equals(managerId)) {
+            throw new IllegalArgumentException("A staff member cannot be their own reporting manager.");
+        }
+        Staff manager = staffRepository.findByIdAndSchoolId(managerId, schoolId)
+                .orElseThrow(() -> new IllegalArgumentException("Reporting manager not found in this school."));
+        // Cycle guard: walk up ancestor chain
+        if (staffId != null) {
+            java.util.Set<Long> visited = new java.util.HashSet<>();
+            visited.add(staffId);
+            Long cursor = manager.getReportingManagerId();
+            int depth = 0;
+            while (cursor != null && depth < 20) {
+                if (!visited.add(cursor)) {
+                    throw new IllegalArgumentException("Reporting manager assignment creates a circular hierarchy.");
+                }
+                cursor = staffRepository.findByIdAndSchoolId(cursor, schoolId)
+                        .map(Staff::getReportingManagerId)
+                        .orElse(null);
+                depth++;
+            }
+        }
     }
 
     private StaffResponse toResponse(Staff staff) {
@@ -376,6 +410,14 @@ public class StaffService {
                 if (email == null) email = user.getEmail();
                 if (phone == null) phone = user.getPhone();
             }
+        }
+
+        String reportingManagerName = null;
+        if (staff.getReportingManagerId() != null) {
+            reportingManagerName = staffRepository.findByIdAndSchoolId(staff.getReportingManagerId(), staff.getSchool().getId())
+                    .map(m -> ((m.getFirstName() != null ? m.getFirstName() : "") + " " + (m.getLastName() != null ? m.getLastName() : "")).trim())
+                    .filter(n -> !n.isBlank())
+                    .orElse(null);
         }
 
         return new StaffResponse(
@@ -412,7 +454,9 @@ public class StaffService {
                 staff.getContractType(),
                 staff.getWorkShift(),
                 staff.getLocation(),
-                staff.getNotes()
+                staff.getNotes(),
+                staff.getReportingManagerId(),
+                reportingManagerName
         );
     }
 }

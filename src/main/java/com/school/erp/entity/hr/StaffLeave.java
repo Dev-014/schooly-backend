@@ -74,4 +74,10 @@ public class StaffLeave {
 
     @Column(name = "rejection_reason", columnDefinition = "TEXT")
     private String rejectionReason;
+
+    @Column(name = "current_approval_level")
+    private Integer currentApprovalLevel = 1;
+
+    @Column(name = "unpaid_days")
+    private java.math.BigDecimal unpaidDays = java.math.BigDecimal.ZERO;
 }

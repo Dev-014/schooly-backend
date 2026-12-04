@@ -36,7 +36,6 @@ public class AdminHrLeaveController {
     }
 
     @PutMapping("/{leaveId}/approve")
-    @PermissionRequired("leave_management.staff_leaves.edit")
     public ResponseEntity<StaffLeaveDTO> approveLeave(
             @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
             @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
@@ -72,6 +71,13 @@ public class AdminHrLeaveController {
             @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
             @RequestParam(value = "schoolId", required = false) Long paramSchoolId) {
         return ResponseEntity.ok(leaveService.getAllLeaves(resolveSchoolId(pathSchoolId, paramSchoolId)));
+    }
+
+    @GetMapping("/pending-approvals")
+    public ResponseEntity<List<StaffLeaveDTO>> getPendingApprovals(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId) {
+        return ResponseEntity.ok(leaveService.getPendingApprovals(resolveSchoolId(pathSchoolId, paramSchoolId)));
     }
 
     @DeleteMapping("/{leaveId}")

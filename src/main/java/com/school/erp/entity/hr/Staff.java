@@ -118,6 +118,9 @@ public class Staff {
     @Column(name = "inactive_reason")
     private String inactiveReason;
 
+    @Column(name = "reporting_manager_id")
+    private Long reportingManagerId;
+
     @Column(name = "inactive_remarks")
     private String inactiveRemarks;
 

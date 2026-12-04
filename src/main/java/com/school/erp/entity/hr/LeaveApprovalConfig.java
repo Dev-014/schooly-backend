@@ -32,6 +32,9 @@ public class LeaveApprovalConfig {
     @Column(name = "staff_id")
     private Long staffId;
 
+    @Column(name = "department_id")
+    private Long departmentId;
+
     @Column(name = "responsibilities")
     private String responsibilities;
 

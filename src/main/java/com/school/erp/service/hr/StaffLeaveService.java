@@ -65,6 +65,9 @@ public class StaffLeaveService {
     @Autowired(required = false)
     private NotificationService notificationService;
 
+    @Autowired(required = false)
+    private StaffPayrollService staffPayrollService;
+
     private BigDecimal calculateWorkingLeaveDays(LocalDate start, LocalDate end, String dayType) {
         if (end.isBefore(start)) {
             throw new IllegalArgumentException("End date must be after start date");
@@ -165,6 +168,13 @@ public class StaffLeaveService {
         leave.setAttachmentFileId(request.getAttachmentFileId());
         leave.setAttachmentFileName(request.getAttachmentFileName());
         leave.setAttachmentUrl(request.getAttachmentUrl());
+        List<LeaveApprovalConfig> effectiveConfigs = resolveEffectiveConfigs(schoolId, staff.getDepartmentId());
+        int initialLevel = effectiveConfigs.stream()
+                .map(c -> c.getApprovalLevel() != null ? c.getApprovalLevel() : 1)
+                .min(Integer::compareTo)
+                .orElse(1);
+        leave.setCurrentApprovalLevel(initialLevel);
+        leave.setUnpaidDays(isPaid ? BigDecimal.ZERO : days);
 
         StaffLeave saved = staffLeaveRepository.save(leave);
 
@@ -240,58 +250,57 @@ public class StaffLeaveService {
             throw new IllegalArgumentException("Staff cannot approve their own leave request");
         }
 
-        // Check configurable leave approval authority & sequential multi-level approval if active rules exist
-        List<LeaveApprovalConfig> activeConfigs = approvalConfigRepository != null
-                ? approvalConfigRepository.findBySchoolIdAndIsActiveTrueOrderByApprovalLevelAscIdAsc(schoolId)
-                : List.of();
+        if ("APPROVED".equalsIgnoreCase(leave.getStatus()) || "REJECTED".equalsIgnoreCase(leave.getStatus())) {
+            throw new IllegalArgumentException("Leave request is already " + leave.getStatus().toLowerCase() + ".");
+        }
+
+        Long applicantDeptId = leave.getStaff() != null ? leave.getStaff().getDepartmentId() : null;
+        List<LeaveApprovalConfig> activeConfigs = resolveEffectiveConfigs(schoolId, applicantDeptId);
         List<Integer> distinctLevels = activeConfigs.stream()
                 .map(c -> c.getApprovalLevel() != null ? c.getApprovalLevel() : 1)
                 .distinct()
                 .sorted()
                 .toList();
-        int approvedLevelsCount = (approvalLogRepository != null && !distinctLevels.isEmpty())
-                ? (int) approvalLogRepository.findByStaffLeaveIdOrderByActedAtAsc(leaveId).stream()
-                        .filter(l -> "APPROVED".equalsIgnoreCase(l.getAction()))
-                        .map(StaffLeaveApprovalLog::getApprovalLevel)
-                        .distinct()
-                        .count()
-                : 0;
-        int currentRequiredLevel = !distinctLevels.isEmpty()
-                ? distinctLevels.get(Math.min(approvedLevelsCount, distinctLevels.size() - 1))
-                : 1;
 
-        if (!activeConfigs.isEmpty() && actorUserId != null && userRoleMappingRepository != null) {
-            var ctx = AuthContextHolder.get();
-            boolean isSuperAdmin = ctx != null && ctx.role() != null && "SUPER_ADMIN".equalsIgnoreCase(ctx.role().name());
-            if (!isSuperAdmin) {
-                final Long finalApproverStaffId = approverStaffId;
-                List<String> actorRoleIds = userRoleMappingRepository.findBySchoolIdAndUserIdAndIsActiveTrue(schoolId, actorUserId)
-                        .stream().map(m -> m.getRole().getId()).toList();
-                boolean authorized = activeConfigs.stream()
-                        .filter(cfg -> (cfg.getApprovalLevel() != null ? cfg.getApprovalLevel() : 1) == currentRequiredLevel)
-                        .anyMatch(cfg ->
-                                ("STAFF".equalsIgnoreCase(cfg.getApproverType()) && finalApproverStaffId != null && finalApproverStaffId.equals(cfg.getStaffId()))
-                                        || ("ROLE".equalsIgnoreCase(cfg.getApproverType()) && cfg.getRoleId() != null && actorRoleIds.contains(cfg.getRoleId()))
-                        );
-                if (!authorized) {
-                    throw new IllegalArgumentException("You are not configured as an authorized Level " + currentRequiredLevel + " leave approver for this school.");
-                }
+        int highestApprovedLevel = (approvalLogRepository != null && !distinctLevels.isEmpty())
+                ? approvalLogRepository.findByStaffLeaveIdOrderByActedAtAsc(leaveId).stream()
+                        .filter(l -> "APPROVED".equalsIgnoreCase(l.getAction()))
+                        .mapToInt(l -> l.getApprovalLevel() != null ? l.getApprovalLevel() : 1)
+                        .max()
+                        .orElse(0)
+                : 0;
+
+        int currentRequiredLevel = distinctLevels.stream()
+                .filter(lvl -> lvl > highestApprovedLevel)
+                .findFirst()
+                .orElse(distinctLevels.isEmpty() ? 1 : distinctLevels.get(distinctLevels.size() - 1));
+
+        boolean isAdminOverride = false;
+        if (!activeConfigs.isEmpty() && actorUserId != null) {
+            boolean authorized = isAuthorizedForLevel(schoolId, leave, currentRequiredLevel, activeConfigs, actorUserId, approverStaffId);
+            if (!authorized) {
+                throw new IllegalArgumentException("You are not configured as an authorized Level " + currentRequiredLevel + " leave approver for this request.");
+            }
+            if (isActorAdminOrSuperAdmin() && !isExplicitlyConfiguredApprover(schoolId, leave, currentRequiredLevel, activeConfigs, actorUserId, approverStaffId)) {
+                isAdminOverride = true;
             }
         }
 
         String previousStatus = leave.getStatus();
         String normalizedStatus = status != null ? status.toUpperCase() : "APPROVED";
-        boolean hasMoreLevels = "APPROVED".equals(normalizedStatus)
-                && !distinctLevels.isEmpty()
-                && (approvedLevelsCount + 1) < distinctLevels.size();
+        Integer nextLevel = "APPROVED".equals(normalizedStatus)
+                ? distinctLevels.stream().filter(lvl -> lvl > currentRequiredLevel).findFirst().orElse(null)
+                : null;
+        boolean hasMoreLevels = nextLevel != null;
 
         if (hasMoreLevels) {
-            Integer nextLevel = distinctLevels.get(approvedLevelsCount + 1);
             leave.setStatus("PENDING");
+            leave.setCurrentApprovalLevel(nextLevel);
             leave.setReply("Level " + currentRequiredLevel + " approved; awaiting Level " + nextLevel + " approval."
                     + (approverComments != null && !approverComments.isBlank() ? " (" + approverComments.trim() + ")" : ""));
         } else {
             leave.setStatus(normalizedStatus);
+            leave.setCurrentApprovalLevel(currentRequiredLevel);
             if (approverComments != null && !approverComments.trim().isEmpty()) {
                 leave.setReply(approverComments.trim());
                 if ("REJECTED".equals(normalizedStatus)) {
@@ -309,33 +318,51 @@ public class StaffLeaveService {
             leave.setApprovedBy(null);
         }
 
-        // Idempotent Leave Balance updates (only deduct when final level approves)
+        // Idempotent Leave Balance & Unpaid Days updates (only deduct when final level approves)
         boolean wasApproved = "APPROVED".equalsIgnoreCase(previousStatus);
         boolean isNowApproved = !hasMoreLevels && "APPROVED".equalsIgnoreCase(normalizedStatus);
         BigDecimal days = leave.getNumberOfDays() != null ? leave.getNumberOfDays() : BigDecimal.ONE;
 
         if (!wasApproved && isNowApproved) {
             SchoolLeaveType lt = leaveTypeRepository.findById(leave.getLeaveTypeId()).orElse(null);
-            BigDecimal defaultQuota = lt != null && lt.getDaysAllowed() != null ? BigDecimal.valueOf(lt.getDaysAllowed()) : BigDecimal.ZERO;
-            StaffLeaveBalance balance = leaveBalanceRepository
-                    .findByStaffIdAndLeaveTypeId(leave.getStaff().getId(), leave.getLeaveTypeId())
-                    .orElseGet(() -> {
-                        StaffLeaveBalance b = new StaffLeaveBalance();
-                        b.setSchool(leave.getSchool());
-                        b.setStaff(leave.getStaff());
-                        b.setLeaveTypeId(leave.getLeaveTypeId());
-                        b.setTotalLeaves(defaultQuota);
-                        b.setUsedLeaves(BigDecimal.ZERO);
-                        b.setRemainingLeaves(defaultQuota);
-                        return b;
-                    });
-            balance.setUsedLeaves(balance.getUsedLeaves().add(days));
-            balance.setRemainingLeaves(balance.getTotalLeaves().subtract(balance.getUsedLeaves()).max(BigDecimal.ZERO));
-            leaveBalanceRepository.save(balance);
+            boolean isPaidType = lt == null || lt.getIsPaid() == null || lt.getIsPaid();
+            if (isPaidType) {
+                BigDecimal defaultQuota = lt != null && lt.getDaysAllowed() != null ? BigDecimal.valueOf(lt.getDaysAllowed()) : BigDecimal.ZERO;
+                StaffLeaveBalance balance = leaveBalanceRepository
+                        .findByStaffIdAndLeaveTypeId(leave.getStaff().getId(), leave.getLeaveTypeId())
+                        .orElseGet(() -> {
+                            StaffLeaveBalance b = new StaffLeaveBalance();
+                            b.setSchool(leave.getSchool());
+                            b.setStaff(leave.getStaff());
+                            b.setLeaveTypeId(leave.getLeaveTypeId());
+                            b.setTotalLeaves(defaultQuota);
+                            b.setUsedLeaves(BigDecimal.ZERO);
+                            b.setRemainingLeaves(defaultQuota);
+                            return b;
+                        });
+                BigDecimal remainingBefore = balance.getTotalLeaves().subtract(balance.getUsedLeaves()).max(BigDecimal.ZERO);
+                BigDecimal coveredDays = days.min(remainingBefore);
+                BigDecimal excessDays = days.subtract(coveredDays).max(BigDecimal.ZERO);
+                balance.setUsedLeaves(balance.getUsedLeaves().add(coveredDays));
+                balance.setRemainingLeaves(balance.getTotalLeaves().subtract(balance.getUsedLeaves()).max(BigDecimal.ZERO));
+                leaveBalanceRepository.save(balance);
+                if (excessDays.compareTo(BigDecimal.ZERO) > 0) {
+                    leave.setIsUnpaid(true);
+                    leave.setUnpaidDays(excessDays);
+                } else {
+                    leave.setIsUnpaid(false);
+                    leave.setUnpaidDays(BigDecimal.ZERO);
+                }
+            } else {
+                leave.setIsUnpaid(true);
+                leave.setUnpaidDays(days);
+            }
         } else if (wasApproved && !isNowApproved) {
+            BigDecimal prevUnpaid = leave.getUnpaidDays() != null ? leave.getUnpaidDays() : BigDecimal.ZERO;
+            BigDecimal refundDays = days.subtract(prevUnpaid).max(BigDecimal.ZERO);
             leaveBalanceRepository.findByStaffIdAndLeaveTypeId(leave.getStaff().getId(), leave.getLeaveTypeId())
                     .ifPresent(balance -> {
-                        BigDecimal newUsed = balance.getUsedLeaves().subtract(days).max(BigDecimal.ZERO);
+                        BigDecimal newUsed = balance.getUsedLeaves().subtract(refundDays).max(BigDecimal.ZERO);
                         balance.setUsedLeaves(newUsed);
                         balance.setRemainingLeaves(balance.getTotalLeaves().subtract(newUsed).max(BigDecimal.ZERO));
                         leaveBalanceRepository.save(balance);
@@ -344,10 +371,19 @@ public class StaffLeaveService {
 
         StaffLeave saved = staffLeaveRepository.save(leave);
 
+        if (isNowApproved && staffPayrollService != null && saved.getStaff() != null) {
+            staffPayrollService.recalculateDraftPayrollsForLeave(
+                    schoolId, saved.getStaff().getId(), saved.getStartDate(), saved.getEndDate()
+            );
+        }
+
         if (approvalLogRepository != null) {
             String actorName = (actorUserId != null && userRepository != null)
                     ? userRepository.findById(actorUserId).map(User::getName).orElse("Approver #" + actorUserId)
                     : "Admin";
+            String effectiveComments = isAdminOverride
+                    ? (approverComments != null && !approverComments.isBlank() ? "[Admin Override] " + approverComments.trim() : "[Admin Override]")
+                    : approverComments;
             StaffLeaveApprovalLog log = new StaffLeaveApprovalLog();
             log.setSchoolId(schoolId);
             log.setStaffLeaveId(saved.getId());
@@ -356,7 +392,7 @@ public class StaffLeaveService {
             log.setActorUserId(actorUserId);
             log.setActorStaffId(approverStaffId);
             log.setActorName(actorName);
-            log.setComments(approverComments);
+            log.setComments(effectiveComments);
             log.setActedAt(LocalDateTime.now());
             approvalLogRepository.save(log);
         }
@@ -438,6 +474,8 @@ public class StaffLeaveService {
         dto.setIsUnpaid(leave.getIsUnpaid());
         dto.setApprovedAt(leave.getApprovedAt());
         dto.setRejectionReason(leave.getRejectionReason());
+        dto.setCurrentApprovalLevel(leave.getCurrentApprovalLevel() != null ? leave.getCurrentApprovalLevel() : 1);
+        dto.setUnpaidDays(leave.getUnpaidDays() != null ? leave.getUnpaidDays() : BigDecimal.ZERO);
         return dto;
     }
 
@@ -607,15 +645,122 @@ public class StaffLeaveService {
         }
         if ("APPROVED".equalsIgnoreCase(leave.getStatus()) && leave.getStaff() != null) {
             BigDecimal days = leave.getNumberOfDays() != null ? leave.getNumberOfDays() : BigDecimal.ONE;
+            BigDecimal unpaid = leave.getUnpaidDays() != null ? leave.getUnpaidDays() : BigDecimal.ZERO;
+            BigDecimal refundDays = days.subtract(unpaid).max(BigDecimal.ZERO);
             leaveBalanceRepository.findByStaffIdAndLeaveTypeId(leave.getStaff().getId(), leave.getLeaveTypeId())
                     .ifPresent(balance -> {
-                        BigDecimal newUsed = balance.getUsedLeaves().subtract(days).max(BigDecimal.ZERO);
+                        BigDecimal newUsed = balance.getUsedLeaves().subtract(refundDays).max(BigDecimal.ZERO);
                         balance.setUsedLeaves(newUsed);
                         balance.setRemainingLeaves(balance.getTotalLeaves().subtract(newUsed).max(BigDecimal.ZERO));
                         leaveBalanceRepository.save(balance);
                     });
+            Long staffId = leave.getStaff().getId();
+            LocalDate sDate = leave.getStartDate();
+            LocalDate eDate = leave.getEndDate();
+            staffLeaveRepository.delete(leave);
+            if (staffPayrollService != null) {
+                staffPayrollService.recalculateDraftPayrollsForLeave(schoolId, staffId, sDate, eDate);
+            }
+            return;
         }
         staffLeaveRepository.delete(leave);
+    }
+
+    private List<LeaveApprovalConfig> resolveEffectiveConfigs(Long schoolId, Long applicantDeptId) {
+        if (approvalConfigRepository == null) return List.of();
+        List<LeaveApprovalConfig> all = approvalConfigRepository.findBySchoolIdAndIsActiveTrueOrderByApprovalLevelAscIdAsc(schoolId);
+        if (all.isEmpty()) return List.of();
+        Map<Integer, List<LeaveApprovalConfig>> byLevel = all.stream()
+                .collect(Collectors.groupingBy(c -> c.getApprovalLevel() != null ? c.getApprovalLevel() : 1));
+        List<LeaveApprovalConfig> result = new java.util.ArrayList<>();
+        byLevel.keySet().stream().sorted().forEach(lvl -> {
+            List<LeaveApprovalConfig> lvlConfigs = byLevel.get(lvl);
+            List<LeaveApprovalConfig> deptMatches = applicantDeptId != null
+                    ? lvlConfigs.stream().filter(c -> applicantDeptId.equals(c.getDepartmentId())).toList()
+                    : List.of();
+            if (!deptMatches.isEmpty()) {
+                result.addAll(deptMatches);
+            } else {
+                lvlConfigs.stream().filter(c -> c.getDepartmentId() == null).forEach(result::add);
+            }
+        });
+        return result;
+    }
+
+    private boolean isActorAdminOrSuperAdmin() {
+        var ctx = AuthContextHolder.get();
+        if (ctx == null || ctx.role() == null) return false;
+        String r = ctx.role().name();
+        return "ADMIN".equalsIgnoreCase(r) || "SUPER_ADMIN".equalsIgnoreCase(r);
+    }
+
+    private boolean isAuthorizedForLevel(Long schoolId, StaffLeave leave, int level,
+                                         List<LeaveApprovalConfig> activeConfigs, Long actorUserId, Long actorStaffId) {
+        if (isActorAdminOrSuperAdmin()) return true;
+        return isExplicitlyConfiguredApprover(schoolId, leave, level, activeConfigs, actorUserId, actorStaffId);
+    }
+
+    private boolean isExplicitlyConfiguredApprover(Long schoolId, StaffLeave leave, int level,
+                                                   List<LeaveApprovalConfig> activeConfigs, Long actorUserId, Long actorStaffId) {
+        List<String> actorRoleIds = (userRoleMappingRepository != null && actorUserId != null)
+                ? userRoleMappingRepository.findBySchoolIdAndUserIdAndIsActiveTrue(schoolId, actorUserId)
+                        .stream().map(m -> m.getRole().getId()).toList()
+                : List.of();
+        String ctxRole = AuthContextHolder.get() != null && AuthContextHolder.get().role() != null
+                ? AuthContextHolder.get().role().name()
+                : null;
+
+        return activeConfigs.stream()
+                .filter(cfg -> (cfg.getApprovalLevel() != null ? cfg.getApprovalLevel() : 1) == level)
+                .anyMatch(cfg -> {
+                    if ("REPORTING_MANAGER".equalsIgnoreCase(cfg.getApproverType())) {
+                        Long mgrId = leave.getStaff() != null ? leave.getStaff().getReportingManagerId() : null;
+                        if (mgrId == null) return false; // Fallback to ADMIN only
+                        Staff mgr = staffRepository.findByIdAndSchoolId(mgrId, schoolId).orElse(null);
+                        if (mgr == null || "INACTIVE".equalsIgnoreCase(mgr.getStatus())) return false; // Fallback to ADMIN
+                        return actorStaffId != null && actorStaffId.equals(mgrId);
+                    }
+                    if ("STAFF".equalsIgnoreCase(cfg.getApproverType())) {
+                        return actorStaffId != null && actorStaffId.equals(cfg.getStaffId());
+                    }
+                    if ("ROLE".equalsIgnoreCase(cfg.getApproverType()) && cfg.getRoleId() != null) {
+                        return actorRoleIds.contains(cfg.getRoleId())
+                                || (ctxRole != null && (ctxRole.equalsIgnoreCase(cfg.getRoleId())
+                                || ("ROLE_" + ctxRole).equalsIgnoreCase(cfg.getRoleId())));
+                    }
+                    return false;
+                });
+    }
+
+    @Transactional(readOnly = true)
+    public List<StaffLeaveDTO> getPendingApprovals(Long schoolId) {
+        var ctx = AuthContextHolder.get();
+        Long actorUserId = ctx != null ? ctx.userId() : null;
+        Long actorStaffId = actorUserId != null
+                ? staffRepository.findBySchoolIdAndUserId(schoolId, actorUserId)
+                        .or(() -> staffRepository.findByUserId(actorUserId))
+                        .map(Staff::getId)
+                        .orElse(null)
+                : null;
+
+        List<SchoolLeaveType> leaveTypes = leaveTypeRepository.findBySchoolId(schoolId);
+        Map<Long, String> typeMap = leaveTypes.stream()
+                .collect(Collectors.toMap(SchoolLeaveType::getId, SchoolLeaveType::getName, (a, b) -> a));
+
+        return staffLeaveRepository.findBySchoolId(schoolId).stream()
+                .filter(l -> "PENDING".equalsIgnoreCase(l.getStatus()))
+                .filter(l -> actorStaffId == null || l.getStaff() == null || !actorStaffId.equals(l.getStaff().getId()))
+                .filter(l -> {
+                    Long deptId = l.getStaff() != null ? l.getStaff().getDepartmentId() : null;
+                    List<LeaveApprovalConfig> effective = resolveEffectiveConfigs(schoolId, deptId);
+                    if (effective.isEmpty()) {
+                        return isActorAdminOrSuperAdmin();
+                    }
+                    int reqLevel = l.getCurrentApprovalLevel() != null ? l.getCurrentApprovalLevel() : 1;
+                    return isAuthorizedForLevel(schoolId, l, reqLevel, effective, actorUserId, actorStaffId);
+                })
+                .map(l -> mapToDTO(l, typeMap))
+                .collect(Collectors.toList());
     }
 
     @Transactional(readOnly = true)
@@ -633,6 +778,7 @@ public class StaffLeaveService {
         cfg.setApproverType(req.getApproverType() != null ? req.getApproverType() : "ROLE");
         cfg.setRoleId(req.getRoleId());
         cfg.setStaffId(req.getStaffId());
+        cfg.setDepartmentId(req.getDepartmentId());
         cfg.setResponsibilities(req.getResponsibilities());
         cfg.setIsActive(req.getIsActive() != null ? req.getIsActive() : true);
         cfg.setUpdatedAt(LocalDateTime.now());

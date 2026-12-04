@@ -37,6 +37,8 @@ public record StaffResponse(
         String contractType,
         String workShift,
         String location,
-        String notes
+        String notes,
+        Long reportingManagerId,
+        String reportingManagerName
 ) {
 }

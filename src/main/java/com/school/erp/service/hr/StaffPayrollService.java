@@ -156,15 +156,18 @@ public class StaffPayrollService {
         // Integrate Attendance (Absent & Half-day)
         List<StaffAttendance> attRecords = staffAttendanceRepository.findByStaffIdAndAttendanceDateBetween(staff.getId(), start, end);
         BigDecimal absentDays = BigDecimal.ZERO;
+        java.util.Set<LocalDate> absentDates = new java.util.HashSet<>();
         for (StaffAttendance att : attRecords) {
             if ("ABSENT".equalsIgnoreCase(att.getStatus())) {
                 absentDays = absentDays.add(BigDecimal.ONE);
+                if (att.getAttendanceDate() != null) absentDates.add(att.getAttendanceDate());
             } else if ("HALF_DAY".equalsIgnoreCase(att.getStatus())) {
                 absentDays = absentDays.add(new BigDecimal("0.5"));
+                if (att.getAttendanceDate() != null) absentDates.add(att.getAttendanceDate());
             }
         }
 
-        // Integrate Approved Unpaid Leaves within the month
+        // Integrate Approved Unpaid Leaves within the month (preserving half-days & excess-unpaid days, avoiding double-count with ABSENT)
         BigDecimal unpaidLeaveDays = BigDecimal.ZERO;
         for (StaffLeave lv : schoolLeaves) {
             if (lv.getStaff() == null || !lv.getStaff().getId().equals(staff.getId())) continue;
@@ -175,8 +178,24 @@ public class StaffPayrollService {
             LocalDate ovStart = lv.getStartDate().isBefore(start) ? start : lv.getStartDate();
             LocalDate ovEnd = lv.getEndDate().isAfter(end) ? end : lv.getEndDate();
             if (!ovEnd.isBefore(ovStart)) {
-                long overlap = java.time.temporal.ChronoUnit.DAYS.between(ovStart, ovEnd) + 1;
-                unpaidLeaveDays = unpaidLeaveDays.add(BigDecimal.valueOf(overlap));
+                boolean isHalfDay = lv.getDayType() != null && lv.getDayType().toUpperCase().contains("HALF")
+                        && lv.getStartDate().equals(lv.getEndDate());
+                if (isHalfDay) {
+                    if (!absentDates.contains(ovStart)) {
+                        unpaidLeaveDays = unpaidLeaveDays.add(new BigDecimal("0.5"));
+                    }
+                } else if (lv.getUnpaidDays() != null && lv.getUnpaidDays().compareTo(BigDecimal.ZERO) > 0
+                        && !lv.getStartDate().isBefore(start) && !lv.getEndDate().isAfter(end)) {
+                    unpaidLeaveDays = unpaidLeaveDays.add(lv.getUnpaidDays());
+                } else {
+                    long nonAbsentOverlap = 0;
+                    for (LocalDate d = ovStart; !d.isAfter(ovEnd); d = d.plusDays(1)) {
+                        if (!absentDates.contains(d)) {
+                            nonAbsentOverlap++;
+                        }
+                    }
+                    unpaidLeaveDays = unpaidLeaveDays.add(BigDecimal.valueOf(nonAbsentOverlap));
+                }
             }
         }
 
@@ -521,6 +540,43 @@ public class StaffPayrollService {
         return mapAdvanceToDTO(staffAdvanceRepository.save(advance));
     }
 
+    @Transactional
+    public void recalculateDraftPayrollsForLeave(Long schoolId, Long staffId, LocalDate startDate, LocalDate endDate) {
+        if (schoolId == null || staffId == null || startDate == null || endDate == null) return;
+        School school = schoolRepository.findById(schoolId).orElse(null);
+        Staff staff = staffRepository.findById(staffId).orElse(null);
+        if (school == null || staff == null) return;
+
+        java.util.Set<YearMonth> affectedMonths = new java.util.HashSet<>();
+        YearMonth cursor = YearMonth.from(startDate);
+        YearMonth last = YearMonth.from(endDate);
+        while (!cursor.isAfter(last)) {
+            affectedMonths.add(cursor);
+            cursor = cursor.plusMonths(1);
+        }
+
+        List<StaffPayroll> existingPayrolls = staffPayrollRepository.findByStaffId(staffId).stream()
+                .filter(p -> !"PAID".equalsIgnoreCase(p.getStatus()))
+                .filter(p -> p.getPayrollYear() != null && p.getPayrollMonth() != null)
+                .filter(p -> affectedMonths.contains(YearMonth.of(p.getPayrollYear(), resolveMonthNumber(p.getPayrollMonth()))))
+                .toList();
+
+        if (existingPayrolls.isEmpty()) return;
+
+        List<StaffLeave> schoolLeaves = staffLeaveRepository.findBySchoolId(schoolId);
+        Map<Long, SchoolLeaveType> leaveTypeMap = schoolLeaveTypeRepository.findBySchoolId(schoolId).stream()
+                .collect(Collectors.toMap(SchoolLeaveType::getId, lt -> lt, (a, b) -> a));
+
+        for (StaffPayroll existing : existingPayrolls) {
+            StaffPayroll updated = computePayrollEntity(
+                    school, staff, existing.getPayrollMonth(), existing.getPayrollYear(),
+                    schoolLeaves, leaveTypeMap, existing
+            );
+            staffPayrollRepository.save(updated);
+        }
+    }
+
+    @Transactional(readOnly = true)
     public List<StaffPayrollDTO> getAllPayrolls(Long schoolId) {
         return staffPayrollRepository.findBySchoolId(schoolId)
                 .stream()
