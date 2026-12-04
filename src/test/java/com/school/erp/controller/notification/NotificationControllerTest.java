@@ -15,6 +15,7 @@ import com.school.erp.security.AuthenticatedUser;
 import com.school.erp.security.JwtAuthenticationFilter;
 import com.school.erp.service.notification.FcmPushService;
 import com.school.erp.service.notification.NotificationService;
+import com.school.erp.service.notification.NotificationSseService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -56,6 +57,9 @@ class NotificationControllerTest {
 
         @MockitoBean
         private FcmPushService fcmPushService;
+
+        @MockitoBean
+        private NotificationSseService notificationSseService;
 
         private AuthenticatedUser mockUser;
         private NotificationResponse mockNotificationResponse;

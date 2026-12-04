@@ -50,6 +50,9 @@ class NotificationServiceTest {
     @Mock
     private FcmPushService fcmPushService;
 
+    @Mock
+    private NotificationSseService notificationSseService;
+
     @InjectMocks
     private NotificationServiceImpl notificationService;
 
