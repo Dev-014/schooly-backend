@@ -11,7 +11,8 @@ import com.school.erp.exception.ResourceNotFoundException;
 import com.school.erp.security.AuthContextService;
 import com.school.erp.security.AuthenticatedUser;
 import com.school.erp.service.superadmin.EntitlementService;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -23,7 +24,6 @@ import java.util.Map;
 import java.util.UUID;
 
 @Service
-@RequiredArgsConstructor
 public class SchoolImportService {
     private static final String STUDENTS = "STUDENTS_AND_PLACEMENTS";
     private static final List<String> STUDENT_HEADERS = List.of("admission_no", "first_name", "last_name",
@@ -38,6 +38,28 @@ public class SchoolImportService {
     private final EntitlementService entitlements;
     private final SchoolMasterImport masters;
     private final GuardianImport guardians;
+    private final ApplicationEventPublisher events;
+
+    @Autowired
+    public SchoolImportService(AuthContextService auth, JdbcTemplate jdbc, ObjectMapper json,
+                               StudentPlacementImport students, EntitlementService entitlements,
+                               SchoolMasterImport masters, GuardianImport guardians,
+                               ApplicationEventPublisher events) {
+        this.auth = auth;
+        this.jdbc = jdbc;
+        this.json = json;
+        this.students = students;
+        this.entitlements = entitlements;
+        this.masters = masters;
+        this.guardians = guardians;
+        this.events = events;
+    }
+
+    public SchoolImportService(AuthContextService auth, JdbcTemplate jdbc, ObjectMapper json,
+                               StudentPlacementImport students, EntitlementService entitlements,
+                               SchoolMasterImport masters, GuardianImport guardians) {
+        this(auth, jdbc, json, students, entitlements, masters, guardians, event -> {});
+    }
 
     @org.springframework.beans.factory.annotation.Value("${app.school-import.enabled:false}")
     private boolean enabled = true;
@@ -128,6 +150,7 @@ public class SchoolImportService {
                     ?, ?, CURRENT_TIMESTAMP) RETURNING job_id
                 """, Long.class, schoolId, dataset, dataset + "_v" + version + ".csv", version, yearId, actor.userId(),
                 csv.digest(), encode(csv.rows()), csv.rows().size(), actor.role().name());
+        events.publishEvent(new SchoolImportWorker.JobQueued(schoolId, id));
         return new Job(id, dataset, "VALIDATION_QUEUED", null, yearId, null);
     }
 
@@ -264,6 +287,7 @@ public class SchoolImportService {
                     work_attempts = 0, next_attempt_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
                 WHERE job_id = ?
                 """, actor.userId(), actor.role().name(), jobId);
+        events.publishEvent(new SchoolImportWorker.JobQueued(schoolId, jobId));
         return new Job(jobId, job.dataset(), "COMMIT_QUEUED", job.preview(), job.academicYearId(), null);
     }
 

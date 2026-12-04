@@ -12,6 +12,7 @@ import com.school.erp.entity.hr.StaffLeave;
 import com.school.erp.entity.hr.StaffLeaveApprovalLog;
 import com.school.erp.entity.hr.StaffLeaveBalance;
 import com.school.erp.entity.superadmin.School;
+import com.school.erp.exception.ForbiddenException;
 import com.school.erp.repository.auth.UserRepository;
 import com.school.erp.repository.auth.UserRoleMappingRepository;
 import com.school.erp.repository.hr.LeaveApprovalConfigRepository;
@@ -237,7 +238,20 @@ class StaffLeaveHierarchyTest {
         when(userRoleMappingRepository.findBySchoolIdAndUserIdAndIsActiveTrue(1000L, 999L)).thenReturn(List.of());
         when(staffRepository.findByIdAndSchoolId(20L, 1000L)).thenReturn(Optional.of(manager));
 
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(ForbiddenException.class,
                 () -> staffLeaveService.approveLeave(1000L, 500L, null, "APPROVED", "No"));
+    }
+
+    @Test
+    void emptyHierarchy_unauthorizedTeacherWithoutEditPermissionThrowsForbidden() {
+        AuthContextHolder.set(new AuthenticatedUser(999L, 1000L, UserRole.TEACHER, null));
+        when(staffLeaveRepository.findById(500L)).thenReturn(Optional.of(pendingLeave));
+        when(staffRepository.findBySchoolIdAndUserId(1000L, 999L)).thenReturn(Optional.empty());
+        when(staffRepository.findByUserId(999L)).thenReturn(Optional.empty());
+        when(approvalConfigRepository.findBySchoolIdAndIsActiveTrueOrderByApprovalLevelAscIdAsc(1000L))
+                .thenReturn(List.of());
+
+        assertThrows(ForbiddenException.class,
+                () -> staffLeaveService.approveLeave(1000L, 500L, null, "APPROVED", null));
     }
 }

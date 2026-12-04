@@ -25,7 +25,9 @@ import com.school.erp.repository.hr.SchoolLeaveTypeRepository;
 import com.school.erp.repository.hr.StaffLeaveBalanceRepository;
 import com.school.erp.repository.hr.StaffLeaveRepository;
 import com.school.erp.repository.superadmin.SchoolRepository;
+import com.school.erp.exception.ForbiddenException;
 import com.school.erp.security.AuthContextHolder;
+import com.school.erp.service.auth.AuthorizationService;
 import com.school.erp.service.notification.NotificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -67,6 +69,9 @@ public class StaffLeaveService {
 
     @Autowired(required = false)
     private StaffPayrollService staffPayrollService;
+
+    @Autowired(required = false)
+    private AuthorizationService authorizationService;
 
     private BigDecimal calculateWorkingLeaveDays(LocalDate start, LocalDate end, String dayType) {
         if (end.isBefore(start)) {
@@ -276,10 +281,17 @@ public class StaffLeaveService {
                 .orElse(distinctLevels.isEmpty() ? 1 : distinctLevels.get(distinctLevels.size() - 1));
 
         boolean isAdminOverride = false;
-        if (!activeConfigs.isEmpty() && actorUserId != null) {
+        if (activeConfigs.isEmpty() && actorUserId != null) {
+            boolean hasEditPerm = isActorAdminOrSuperAdmin()
+                    || (authorizationService != null
+                    && authorizationService.hasPermission(schoolId, actorUserId, "leave_management.staff_leaves.edit"));
+            if (!hasEditPerm) {
+                throw new ForbiddenException("Access denied. Missing permission: leave_management.staff_leaves.edit");
+            }
+        } else if (!activeConfigs.isEmpty() && actorUserId != null) {
             boolean authorized = isAuthorizedForLevel(schoolId, leave, currentRequiredLevel, activeConfigs, actorUserId, approverStaffId);
             if (!authorized) {
-                throw new IllegalArgumentException("You are not configured as an authorized Level " + currentRequiredLevel + " leave approver for this request.");
+                throw new ForbiddenException("You are not configured as an authorized Level " + currentRequiredLevel + " leave approver for this request.");
             }
             if (isActorAdminOrSuperAdmin() && !isExplicitlyConfiguredApprover(schoolId, leave, currentRequiredLevel, activeConfigs, actorUserId, approverStaffId)) {
                 isAdminOverride = true;
@@ -754,7 +766,9 @@ public class StaffLeaveService {
                     Long deptId = l.getStaff() != null ? l.getStaff().getDepartmentId() : null;
                     List<LeaveApprovalConfig> effective = resolveEffectiveConfigs(schoolId, deptId);
                     if (effective.isEmpty()) {
-                        return isActorAdminOrSuperAdmin();
+                        return isActorAdminOrSuperAdmin()
+                                || (authorizationService != null && actorUserId != null
+                                && authorizationService.hasPermission(schoolId, actorUserId, "leave_management.staff_leaves.edit"));
                     }
                     int reqLevel = l.getCurrentApprovalLevel() != null ? l.getCurrentApprovalLevel() : 1;
                     return isAuthorizedForLevel(schoolId, l, reqLevel, effective, actorUserId, actorStaffId);

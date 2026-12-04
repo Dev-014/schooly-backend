@@ -159,6 +159,8 @@ class AdminHrLeaveControllerTest {
         com.school.erp.security.AuthContextHolder.set(
                 new com.school.erp.security.AuthenticatedUser(2L, 1000L, com.school.erp.entity.auth.UserRole.TEACHER));
         when(authorizationService.hasPermission(eq(1000L), eq(2L), eq("leave_management.staff_leaves.edit"))).thenReturn(false);
+        when(leaveService.approveLeave(eq(1000L), eq(1L), any(), eq("APPROVED"), any()))
+                .thenThrow(new com.school.erp.exception.ForbiddenException("Access denied. Missing permission: leave_management.staff_leaves.edit"));
 
         mockMvc.perform(put("/api/v1/admin/schools/1000/hr/leaves/1/approve")
                         .param("status", "APPROVED")

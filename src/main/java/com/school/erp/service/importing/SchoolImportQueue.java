@@ -12,10 +12,24 @@ import java.util.UUID;
 @RequiredArgsConstructor
 class SchoolImportQueue {
     static final long QUEUE_LOCK_KEY = 0x534348494D504F52L;
-    private static final int MAX_ATTEMPTS = 3;
+    static final int MAX_ATTEMPTS = 3;
     private final JdbcTemplate jdbc;
 
     record Claim(long jobId, long schoolId, UUID token, int attempt) {}
+
+    public boolean hasPendingWork() {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM data_import_jobs
+                    WHERE status IN ('VALIDATION_QUEUED', 'COMMIT_QUEUED')
+                      AND (
+                          (work_attempts >= ? AND lease_until <= CURRENT_TIMESTAMP)
+                          OR (next_attempt_at <= CURRENT_TIMESTAMP AND expires_at > CURRENT_TIMESTAMP
+                              AND (lease_until IS NULL OR lease_until <= CURRENT_TIMESTAMP) AND work_attempts < ?)
+                      )
+                )
+                """, Boolean.class, MAX_ATTEMPTS, MAX_ATTEMPTS));
+    }
 
     @Transactional(timeout = 5)
     public Optional<Claim> claim() {
