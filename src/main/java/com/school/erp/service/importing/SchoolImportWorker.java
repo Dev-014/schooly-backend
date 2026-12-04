@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 @Component
 @Slf4j
-class SchoolImportWorker {
+public class SchoolImportWorker {
     public record JobQueued(long schoolId, long jobId) {}
 
     private final SchoolImportQueue queue;
