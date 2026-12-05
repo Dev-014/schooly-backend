@@ -13,8 +13,10 @@ import java.util.Optional;
 @Repository
 public interface ExamSetupRepository extends JpaRepository<ExamSetup, Long> {
 
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"term"})
     List<ExamSetup> findBySchoolIdOrderByOrderNoAsc(Long schoolId);
 
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"term"})
     List<ExamSetup> findBySchoolIdAndTermIdOrderByOrderNoAsc(Long schoolId, Long termId);
 
     Optional<ExamSetup> findByIdAndSchoolId(Long id, Long schoolId);

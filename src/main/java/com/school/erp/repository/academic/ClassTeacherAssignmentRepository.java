@@ -14,6 +14,7 @@ public interface ClassTeacherAssignmentRepository extends JpaRepository<ClassTea
     List<ClassTeacherAssignment> findBySchoolIdAndAcademicYearIdAndStatus(Long schoolId, Long academicYearId, String status);
     Optional<ClassTeacherAssignment> findBySchoolIdAndSectionIdAndAcademicYearIdAndStatus(Long schoolId, Long sectionId, Long academicYearId, String status);
     Optional<ClassTeacherAssignment> findByIdAndSchoolId(Long id, Long schoolId);
+    @EntityGraph(attributePaths = {"staff", "schoolClass", "section"})
     List<ClassTeacherAssignment> findBySchoolIdAndStatus(Long schoolId, String status);
     List<ClassTeacherAssignment> findByStaffIdAndStatus(Long staffId, String status);
 

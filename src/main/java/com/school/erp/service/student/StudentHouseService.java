@@ -34,8 +34,23 @@ public class StudentHouseService {
 
     public List<StudentHouseResponse> getAllHouses(Long schoolId) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
-        return houseRepository.findBySchoolId(effectiveSchoolId).stream()
-                .map(this::toResponse)
+        List<StudentHouse> houses = houseRepository.findBySchoolId(effectiveSchoolId);
+        if (houses.isEmpty()) {
+            return List.of();
+        }
+        java.util.Map<Long, long[]> statsByHouseId = new java.util.HashMap<>();
+        for (Object[] row : studentRepository.countStudentStatsByHouseForSchool(effectiveSchoolId)) {
+            Long houseId = ((Number) row[0]).longValue();
+            long total = ((Number) row[1]).longValue();
+            long boys = row[2] != null ? ((Number) row[2]).longValue() : 0L;
+            long girls = row[3] != null ? ((Number) row[3]).longValue() : 0L;
+            statsByHouseId.put(houseId, new long[]{total, boys, girls});
+        }
+        return houses.stream()
+                .map(house -> {
+                    long[] counts = statsByHouseId.getOrDefault(house.getId(), new long[]{0L, 0L, 0L});
+                    return toResponse(house, counts[0], counts[1], counts[2]);
+                })
                 .toList();
     }
 
@@ -124,7 +139,10 @@ public class StudentHouseService {
         long totalStudents = studentRepository.countByHouseId(house.getId());
         long boysCount = studentRepository.countByHouseIdAndGender(house.getId(), "MALE");
         long girlsCount = studentRepository.countByHouseIdAndGender(house.getId(), "FEMALE");
-        
+        return toResponse(house, totalStudents, boysCount, girlsCount);
+    }
+
+    private StudentHouseResponse toResponse(StudentHouse house, long totalStudents, long boysCount, long girlsCount) {
         return new StudentHouseResponse(
                 house.getId(),
                 house.getSchool().getId(),
