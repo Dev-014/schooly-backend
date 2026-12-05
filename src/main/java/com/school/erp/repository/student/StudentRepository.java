@@ -99,6 +99,17 @@ public interface StudentRepository extends JpaRepository<Student, Long> {
 
     long countByHouseIdAndGender(Long houseId, String gender);
 
+    @org.springframework.data.jpa.repository.Query("""
+            SELECT s.house.id,
+                   COUNT(s),
+                   SUM(CASE WHEN UPPER(s.gender) = 'MALE' THEN 1L ELSE 0L END),
+                   SUM(CASE WHEN UPPER(s.gender) = 'FEMALE' THEN 1L ELSE 0L END)
+            FROM Student s
+            WHERE s.school.id = :schoolId AND s.house IS NOT NULL
+            GROUP BY s.house.id
+            """)
+    List<Object[]> countStudentStatsByHouseForSchool(@org.springframework.data.repository.query.Param("schoolId") Long schoolId);
+
     @org.springframework.data.jpa.repository.Query("SELECT COUNT(s) FROM Student s WHERE s.school.id = :schoolId AND extract(month from s.admissionDate) = :month AND extract(year from s.admissionDate) = :year")
     long countNewAdmissionsBySchoolAndMonthAndYear(@org.springframework.data.repository.query.Param("schoolId") Long schoolId, @org.springframework.data.repository.query.Param("month") int month, @org.springframework.data.repository.query.Param("year") int year);
 

@@ -69,7 +69,22 @@ public class SchoolComplaintService {
 
         Page<SchoolComplaint> page = schoolComplaintRepository.filterComplaints(
                 schoolId, cleanCategory, cleanSearch, cleanType, cleanStatus, filterUserId, pageable);
-        return page.map(this::mapToResponse);
+
+        java.util.List<Long> targetStudentIds = page.getContent().stream()
+                .map(SchoolComplaint::getTargetStudentId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        java.util.Map<Long, String> studentNamesById = (targetStudentIds.isEmpty() || studentRepository == null)
+                ? java.util.Map.of()
+                : studentRepository.findAllById(targetStudentIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                com.school.erp.entity.student.Student::getId,
+                                s -> (s.getFirstName() + (s.getLastName() != null ? " " + s.getLastName() : "")).trim(),
+                                (a, b) -> a
+                        ));
+
+        return page.map(c -> mapToResponse(c, studentNamesById));
     }
 
     @Transactional(readOnly = true)
@@ -366,17 +381,25 @@ public class SchoolComplaintService {
     }
 
     private ComplaintResponse mapToResponse(SchoolComplaint c) {
+        return mapToResponse(c, null);
+    }
+
+    private ComplaintResponse mapToResponse(SchoolComplaint c, java.util.Map<Long, String> studentNamesById) {
         com.school.erp.security.AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
         boolean isOwn = currentUser != null && c.getCreatedByUserId() != null
                 && c.getCreatedByUserId().equals(currentUser.userId());
 
         String targetStudentName = null;
-        if (c.getTargetStudentId() != null && studentRepository != null) {
-            try {
-                targetStudentName = studentRepository.findByIdAndSchoolId(c.getTargetStudentId(), c.getSchool().getId())
-                        .map(s -> (s.getFirstName() + (s.getLastName() != null ? " " + s.getLastName() : "")).trim())
-                        .orElse(null);
-            } catch (Exception ignored) {}
+        if (c.getTargetStudentId() != null) {
+            if (studentNamesById != null) {
+                targetStudentName = studentNamesById.get(c.getTargetStudentId());
+            } else if (studentRepository != null) {
+                try {
+                    targetStudentName = studentRepository.findByIdAndSchoolId(c.getTargetStudentId(), c.getSchool().getId())
+                            .map(s -> (s.getFirstName() + (s.getLastName() != null ? " " + s.getLastName() : "")).trim())
+                            .orElse(null);
+                } catch (Exception ignored) {}
+            }
         }
 
         String targetStaffName = null;

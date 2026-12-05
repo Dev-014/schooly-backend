@@ -75,19 +75,33 @@ public class StaffService {
     public List<StaffResponse> getAllStaff(Long schoolId) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
         List<Staff> staffList = staffRepository.findBySchoolId(effectiveSchoolId);
-        
+        if (staffList.isEmpty()) {
+            return List.of();
+        }
+
         List<Long> userIds = staffList.stream()
                 .map(Staff::getUserId)
                 .filter(java.util.Objects::nonNull)
+                .distinct()
                 .toList();
 
-        Map<Long, List<String>> rolesMap = userRoleMappingRepository.findBySchoolIdAndUserIdInAndIsActiveTrue(effectiveSchoolId, userIds)
-                .stream()
-                .collect(Collectors.groupingBy(
-                        mapping -> mapping.getUser().getId(),
-                        Collectors.mapping(mapping -> mapping.getRole().getName(), Collectors.toList())
-                ));
-        
+        Map<Long, List<String>> rolesMap = userIds.isEmpty()
+                ? Map.of()
+                : userRoleMappingRepository.findBySchoolIdAndUserIdInAndIsActiveTrue(effectiveSchoolId, userIds)
+                        .stream()
+                        .collect(Collectors.groupingBy(
+                                mapping -> mapping.getUser().getId(),
+                                Collectors.mapping(mapping -> mapping.getRole().getName(), Collectors.toList())
+                        ));
+
+        Map<Long, User> usersById = userIds.isEmpty()
+                ? Map.of()
+                : userRepository.findAllById(userIds).stream()
+                        .collect(Collectors.toMap(User::getId, u -> u, (u1, u2) -> u1));
+
+        Map<Long, Staff> staffById = staffList.stream()
+                .collect(Collectors.toMap(Staff::getId, s -> s, (s1, s2) -> s1));
+
         Map<Long, String> assignmentMap = classTeacherAssignmentRepository.findBySchoolIdAndStatus(effectiveSchoolId, "ACTIVE").stream()
                 .collect(Collectors.toMap(
                         a -> a.getStaff().getId(),
@@ -102,7 +116,13 @@ public class StaffService {
                 ));
 
         return staffList.stream()
-                .map(staff -> toResponse(staff, assignmentMap.get(staff.getId()), staff.getUserId() != null ? rolesMap.getOrDefault(staff.getUserId(), List.of()) : List.of()))
+                .map(staff -> toResponse(
+                        staff,
+                        assignmentMap.get(staff.getId()),
+                        staff.getUserId() != null ? rolesMap.getOrDefault(staff.getUserId(), List.of()) : List.of(),
+                        usersById,
+                        staffById
+                ))
                 .toList();
     }
 
@@ -415,13 +435,25 @@ public class StaffService {
     }
 
     private StaffResponse toResponse(Staff staff, String assignedClassAndSection, List<String> roles) {
+        return toResponse(staff, assignedClassAndSection, roles, null, null);
+    }
+
+    private StaffResponse toResponse(
+            Staff staff,
+            String assignedClassAndSection,
+            List<String> roles,
+            Map<Long, User> usersById,
+            Map<Long, Staff> staffById
+    ) {
         String firstName = staff.getFirstName();
         String lastName = staff.getLastName();
         String email = staff.getEmail();
         String phone = staff.getPhone();
 
         if (staff.getUserId() != null && (firstName == null || lastName == null || email == null)) {
-            User user = userRepository.findById(staff.getUserId()).orElse(null);
+            User user = usersById != null
+                    ? usersById.get(staff.getUserId())
+                    : userRepository.findById(staff.getUserId()).orElse(null);
             if (user != null) {
                 if (firstName == null || lastName == null) {
                     String[] parts = user.getName() != null ? user.getName().split(" ", 2) : new String[]{"Unknown", ""};
@@ -435,10 +467,15 @@ public class StaffService {
 
         String reportingManagerName = null;
         if (staff.getReportingManagerId() != null) {
-            reportingManagerName = staffRepository.findByIdAndSchoolId(staff.getReportingManagerId(), staff.getSchool().getId())
-                    .map(m -> ((m.getFirstName() != null ? m.getFirstName() : "") + " " + (m.getLastName() != null ? m.getLastName() : "")).trim())
-                    .filter(n -> !n.isBlank())
-                    .orElse(null);
+            Staff manager = staffById != null
+                    ? staffById.get(staff.getReportingManagerId())
+                    : staffRepository.findByIdAndSchoolId(staff.getReportingManagerId(), staff.getSchool().getId()).orElse(null);
+            if (manager != null) {
+                String fullName = ((manager.getFirstName() != null ? manager.getFirstName() : "") + " " + (manager.getLastName() != null ? manager.getLastName() : "")).trim();
+                if (!fullName.isBlank()) {
+                    reportingManagerName = fullName;
+                }
+            }
         }
 
         return new StaffResponse(

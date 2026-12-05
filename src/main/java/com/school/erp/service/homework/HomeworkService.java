@@ -79,6 +79,12 @@ public class HomeworkService {
         String cleanSearch = (search != null) ? search.trim() : "";
 
         Specification<HomeworkAssignment> spec = (root, query, cb) -> {
+            if (query != null && query.getResultType() != Long.class && query.getResultType() != long.class) {
+                root.fetch("schoolClass", jakarta.persistence.criteria.JoinType.LEFT);
+                root.fetch("section", jakarta.persistence.criteria.JoinType.LEFT);
+                root.fetch("subject", jakarta.persistence.criteria.JoinType.LEFT);
+                root.fetch("teacher", jakarta.persistence.criteria.JoinType.LEFT);
+            }
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("school").get("id"), schoolId));
             if (assignmentType != null) {

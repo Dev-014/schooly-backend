@@ -572,6 +572,16 @@ public class StaffLeaveService {
         String staffName = ((staff.getFirstName() != null ? staff.getFirstName() : "") + " " +
                 (staff.getLastName() != null ? staff.getLastName() : "")).trim();
 
+        return buildStaffLeaveBalances(schoolId, staff, staffName, leaveTypes, balanceMap);
+    }
+
+    private List<StaffLeaveBalanceDTO> buildStaffLeaveBalances(
+            Long schoolId,
+            Staff staff,
+            String staffName,
+            List<SchoolLeaveType> leaveTypes,
+            java.util.Map<Long, StaffLeaveBalance> balanceMap
+    ) {
         return leaveTypes.stream().map(lt -> {
             StaffLeaveBalance bal = balanceMap.get(lt.getId());
             BigDecimal total = bal != null && bal.getTotalLeaves() != null
@@ -820,9 +830,27 @@ public class StaffLeaveService {
     @Transactional(readOnly = true)
     public List<StaffLeaveBalanceDTO> getAllSchoolLeaveBalances(Long schoolId) {
         List<Staff> staffList = staffRepository.findBySchoolId(schoolId);
-        List<StaffLeaveBalanceDTO> allBalances = new java.util.ArrayList<>();
+        if (staffList.isEmpty()) {
+            return List.of();
+        }
+        List<SchoolLeaveType> leaveTypes = leaveTypeRepository.findBySchoolId(schoolId);
+        if (leaveTypes.isEmpty()) {
+            return List.of();
+        }
+        java.util.Map<Long, java.util.Map<Long, StaffLeaveBalance>> balancesByStaffId = leaveBalanceRepository.findBySchoolId(schoolId)
+                .stream()
+                .filter(b -> b.getStaff() != null && b.getStaff().getId() != null)
+                .collect(Collectors.groupingBy(
+                        b -> b.getStaff().getId(),
+                        Collectors.toMap(StaffLeaveBalance::getLeaveTypeId, b -> b, (b1, b2) -> b1)
+                ));
+
+        List<StaffLeaveBalanceDTO> allBalances = new java.util.ArrayList<>(staffList.size() * leaveTypes.size());
         for (Staff staff : staffList) {
-            allBalances.addAll(getStaffLeaveBalances(schoolId, staff.getId()));
+            String staffName = ((staff.getFirstName() != null ? staff.getFirstName() : "") + " " +
+                    (staff.getLastName() != null ? staff.getLastName() : "")).trim();
+            java.util.Map<Long, StaffLeaveBalance> staffMap = balancesByStaffId.getOrDefault(staff.getId(), java.util.Map.of());
+            allBalances.addAll(buildStaffLeaveBalances(schoolId, staff, staffName, leaveTypes, staffMap));
         }
         return allBalances;
     }
