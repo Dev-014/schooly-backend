@@ -42,6 +42,7 @@ import com.school.erp.repository.hr.StaffPayrollDetailsRepository;
 import com.school.erp.security.AuthContextHolder;
 import lombok.RequiredArgsConstructor;
 import java.util.stream.Collectors;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -535,7 +536,41 @@ public class HrStaffService {
                 .tds(details.getTds())
                 .esic(details.getEsic())
                 .otherDeductions(details.getOtherDeductions())
+                .daType(details.getDaType())
+                .daValue(details.getDaValue())
+                .pfType(details.getPfType())
+                .pfValue(details.getPfValue())
+                .tdsType(details.getTdsType())
+                .tdsValue(details.getTdsValue())
+                .esicType(details.getEsicType())
+                .esicValue(details.getEsicValue())
                 .build();
+    }
+
+    public static void recalculatePercentageComponents(StaffPayrollDetails details) {
+        if (details == null) return;
+        BigDecimal basic = details.getBasicSalary() != null ? details.getBasicSalary() : BigDecimal.ZERO;
+        BigDecimal hundred = BigDecimal.valueOf(100);
+
+        if ("PERCENTAGE".equalsIgnoreCase(details.getDaType()) && details.getDaValue() != null) {
+            details.setDa(basic.multiply(details.getDaValue()).divide(hundred, 2, java.math.RoundingMode.HALF_UP));
+        }
+
+        BigDecimal hra = details.getHra() != null ? details.getHra() : BigDecimal.ZERO;
+        BigDecimal ta = details.getTa() != null ? details.getTa() : BigDecimal.ZERO;
+        BigDecimal da = details.getDa() != null ? details.getDa() : BigDecimal.ZERO;
+        BigDecimal special = details.getSpecialAllowance() != null ? details.getSpecialAllowance() : BigDecimal.ZERO;
+        BigDecimal gross = basic.add(hra).add(ta).add(da).add(special);
+
+        if ("PERCENTAGE".equalsIgnoreCase(details.getPfType()) && details.getPfValue() != null) {
+            details.setPf(basic.multiply(details.getPfValue()).divide(hundred, 2, java.math.RoundingMode.HALF_UP));
+        }
+        if ("PERCENTAGE".equalsIgnoreCase(details.getTdsType()) && details.getTdsValue() != null) {
+            details.setTds(gross.multiply(details.getTdsValue()).divide(hundred, 2, java.math.RoundingMode.HALF_UP));
+        }
+        if ("PERCENTAGE".equalsIgnoreCase(details.getEsicType()) && details.getEsicValue() != null) {
+            details.setEsic(gross.multiply(details.getEsicValue()).divide(hundred, 2, java.math.RoundingMode.HALF_UP));
+        }
     }
 
     @Transactional
@@ -556,6 +591,16 @@ public class HrStaffService {
         details.setTds(request.getTds());
         details.setEsic(request.getEsic());
         details.setOtherDeductions(request.getOtherDeductions());
+        if (request.getDaType() != null) details.setDaType(request.getDaType());
+        if (request.getDaValue() != null) details.setDaValue(request.getDaValue());
+        if (request.getPfType() != null) details.setPfType(request.getPfType());
+        if (request.getPfValue() != null) details.setPfValue(request.getPfValue());
+        if (request.getTdsType() != null) details.setTdsType(request.getTdsType());
+        if (request.getTdsValue() != null) details.setTdsValue(request.getTdsValue());
+        if (request.getEsicType() != null) details.setEsicType(request.getEsicType());
+        if (request.getEsicValue() != null) details.setEsicValue(request.getEsicValue());
+
+        recalculatePercentageComponents(details);
 
         if (request.getBasicSalary() != null) {
             staff.setSalary(request.getBasicSalary());
@@ -576,6 +621,14 @@ public class HrStaffService {
                 .tds(saved.getTds())
                 .esic(saved.getEsic())
                 .otherDeductions(saved.getOtherDeductions())
+                .daType(saved.getDaType())
+                .daValue(saved.getDaValue())
+                .pfType(saved.getPfType())
+                .pfValue(saved.getPfValue())
+                .tdsType(saved.getTdsType())
+                .tdsValue(saved.getTdsValue())
+                .esicType(saved.getEsicType())
+                .esicValue(saved.getEsicValue())
                 .build();
     }
 

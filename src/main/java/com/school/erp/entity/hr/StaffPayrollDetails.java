@@ -50,4 +50,28 @@ public class StaffPayrollDetails {
 
     @Column(name = "other_deductions")
     private BigDecimal otherDeductions;
+
+    @Column(name = "da_type")
+    private String daType = "AMOUNT";
+
+    @Column(name = "da_value")
+    private BigDecimal daValue;
+
+    @Column(name = "pf_type")
+    private String pfType = "AMOUNT";
+
+    @Column(name = "pf_value")
+    private BigDecimal pfValue;
+
+    @Column(name = "tds_type")
+    private String tdsType = "AMOUNT";
+
+    @Column(name = "tds_value")
+    private BigDecimal tdsValue;
+
+    @Column(name = "esic_type")
+    private String esicType = "AMOUNT";
+
+    @Column(name = "esic_value")
+    private BigDecimal esicValue;
 }

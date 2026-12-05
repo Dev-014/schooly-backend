@@ -679,6 +679,88 @@ public class StaffPayrollService {
     }
 
     @Transactional(readOnly = true)
+    public byte[] getMyPayslipPdf(Long schoolId, Long payrollId) {
+        StaffPayslipDTO dto = getMyPayslip(schoolId, payrollId);
+        return buildPayslipPdfBytes(dto);
+    }
+
+    private byte[] buildPayslipPdfBytes(StaffPayslipDTO p) {
+        List<String> lines = List.of(
+                (p.getSchoolName() != null ? p.getSchoolName() : "School") + " - SALARY PAYSLIP",
+                "Period: " + p.getPayrollMonth() + " " + p.getPayrollYear() + "   |   Status: " + p.getStatus(),
+                "------------------------------------------------------------------------",
+                "Staff Name : " + p.getStaffName() + " (" + p.getStaffCode() + ")",
+                "Department : " + p.getDepartment() + "   |   Designation: " + p.getDesignation(),
+                "Bank       : " + (p.getBankName() != null ? p.getBankName() : "-") + " / " + (p.getBankAccount() != null ? p.getBankAccount() : "-"),
+                "------------------------------------------------------------------------",
+                "EARNINGS",
+                "  Basic Salary      : Rs. " + safeNum(p.getBasicSalary()),
+                "  HRA               : Rs. " + safeNum(p.getHra()),
+                "  DA                : Rs. " + safeNum(p.getDa()),
+                "  TA                : Rs. " + safeNum(p.getTa()),
+                "  Special Allowance : Rs. " + safeNum(p.getSpecialAllowance()),
+                "  Total Earnings    : Rs. " + safeNum(p.getTotalEarnings()),
+                "------------------------------------------------------------------------",
+                "DEDUCTIONS",
+                "  PF                : Rs. " + safeNum(p.getPf()),
+                "  TDS               : Rs. " + safeNum(p.getTds()),
+                "  ESIC              : Rs. " + safeNum(p.getEsic()),
+                "  Other Deductions  : Rs. " + safeNum(p.getOtherDeductions()),
+                "  Total Deductions  : Rs. " + safeNum(p.getTotalDeductions()),
+                "------------------------------------------------------------------------",
+                "NET PAYABLE SALARY  : Rs. " + safeNum(p.getNetPayableSalary()),
+                "Payment Date        : " + (p.getPaymentDate() != null ? p.getPaymentDate().toString() : "Pending")
+        );
+
+        StringBuilder stream = new StringBuilder();
+        stream.append("BT\n/F1 11 Tf\n");
+        int y = 760;
+        for (int i = 0; i < lines.size(); i++) {
+            String escaped = lines.get(i).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)");
+            if (i == 0) {
+                stream.append("50 ").append(y).append(" Td (").append(escaped).append(") Tj\n");
+            } else {
+                stream.append("0 -18 Td (").append(escaped).append(") Tj\n");
+            }
+        }
+        stream.append("ET\n");
+        byte[] streamBytes = stream.toString().getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+
+        List<String> objects = List.of(
+                "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+                "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+                "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
+                "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n",
+                "5 0 obj\n<< /Length " + streamBytes.length + " >>\nstream\n" + stream + "endstream\nendobj\n"
+        );
+
+        java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+        try {
+            baos.write("%PDF-1.4\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+            int[] offsets = new int[objects.size() + 1];
+            for (int i = 0; i < objects.size(); i++) {
+                offsets[i + 1] = baos.size();
+                baos.write(objects.get(i).getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+            }
+            int xrefPos = baos.size();
+            StringBuilder xref = new StringBuilder("xref\n0 " + (objects.size() + 1) + "\n0000000000 65535 f \n");
+            for (int i = 1; i <= objects.size(); i++) {
+                xref.append(String.format("%010d 00000 n \n", offsets[i]));
+            }
+            xref.append("trailer\n<< /Size ").append(objects.size() + 1).append(" /Root 1 0 R >>\nstartxref\n")
+                    .append(xrefPos).append("\n%%EOF\n");
+            baos.write(xref.toString().getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        } catch (java.io.IOException e) {
+            throw new RuntimeException("Failed to build payslip PDF", e);
+        }
+        return baos.toByteArray();
+    }
+
+    private String safeNum(BigDecimal val) {
+        return val != null ? val.setScale(2, RoundingMode.HALF_UP).toPlainString() : "0.00";
+    }
+
+    @Transactional(readOnly = true)
     public List<StaffPayrollAuditLog> getAuditLogs(Long schoolId) {
         return payrollAuditLogRepository.findBySchoolIdOrderByCreatedAtDesc(schoolId);
     }
