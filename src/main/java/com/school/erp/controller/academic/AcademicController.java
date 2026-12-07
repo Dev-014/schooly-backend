@@ -22,9 +22,9 @@ public class AcademicController {
 
     // --- Academic Years ---
     @GetMapping("/years")
-    public ResponseEntity<ApiResponse<List<AcademicYearResponse>>> getAcademicYears(@RequestParam(required = false) Long schoolId) {
+    public ResponseEntity<ApiResponse<List<AcademicYearResponse>>> getAcademicYears(@RequestParam(required = false) Long schoolId, @RequestParam(required = false) String search) {
         return ResponseEntity.ok(ApiResponse.success(
-                academicService.getAcademicYears(schoolId),
+                search == null || search.isBlank() ? academicService.getAcademicYears(schoolId) : academicService.searchAcademicYears(schoolId, search),
                 "Academic years fetched successfully"
         ));
     }
@@ -114,10 +114,11 @@ public class AcademicController {
     @GetMapping("/subjects")
     public ResponseEntity<ApiResponse<List<SubjectResponse>>> getSubjects(
             @RequestParam(required = false) Long schoolId,
-            @RequestParam(required = false) String gradeLevel
+            @RequestParam(required = false) String gradeLevel,
+            @RequestParam(required = false) String search
     ) {
         return ResponseEntity.ok(ApiResponse.success(
-                academicService.getSubjects(schoolId, gradeLevel),
+                search == null || search.isBlank() ? academicService.getSubjects(schoolId, gradeLevel) : academicService.getSubjects(schoolId, gradeLevel, search),
                 "Subjects fetched successfully"
         ));
     }
@@ -192,10 +193,12 @@ public class AcademicController {
     @GetMapping("/class-teachers")
     public ResponseEntity<ApiResponse<List<ClassTeacherAssignmentResponse>>> getClassTeacherAssignments(
             @RequestParam(required = false) Long schoolId,
-            @RequestParam(required = false) Long academicYearId
+            @RequestParam(required = false) Long academicYearId,
+            @RequestParam(required = false) Long classId,
+            @RequestParam(required = false) Long sectionId
     ) {
         return ResponseEntity.ok(ApiResponse.success(
-                academicService.getClassTeacherAssignments(schoolId, academicYearId),
+                classId == null && sectionId == null ? academicService.getClassTeacherAssignments(schoolId, academicYearId) : academicService.getClassTeacherAssignments(schoolId, academicYearId, classId, sectionId),
                 "Class teacher assignments fetched successfully"
         ));
     }
@@ -267,6 +270,13 @@ public class AcademicController {
         ));
     }
 
+    @PostMapping("/class-subjects/append")
+    public ResponseEntity<ApiResponse<List<ClassSubjectAssignmentResponse>>> appendSubjectsToClass(
+            @Valid @RequestBody ClassSubjectAssignmentRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(
+                academicService.appendSubjectsToClass(request), "Subjects added to class successfully"));
+    }
+
     @DeleteMapping("/class-subjects/{id}")
     public ResponseEntity<ApiResponse<Void>> removeSubjectFromClass(
             @PathVariable Long id,
@@ -316,10 +326,11 @@ public class AcademicController {
             @RequestParam(required = false) Long sectionId,
             @RequestParam(required = false) String dayOfWeek,
             @RequestParam(required = false) Long academicYearId,
-            @RequestParam(required = false) Long teacherId
+            @RequestParam(required = false) Long teacherId,
+            @RequestParam(required = false) Boolean mine
     ) {
         return ResponseEntity.ok(ApiResponse.success(
-                academicService.getTimetableGrid(schoolId, classId, sectionId, dayOfWeek, academicYearId, teacherId),
+                academicService.getTimetableGrid(schoolId, classId, sectionId, dayOfWeek, academicYearId, teacherId, mine),
                 "Timetable grid fetched successfully"
         ));
     }

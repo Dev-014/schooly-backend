@@ -34,6 +34,7 @@ public record StudentRequest(
         String guardianName,
         String guardianRelation,
         String guardianPhone,
+        String alternatePhone,
         String guardianEmail,
         String guardianOccupation,
         Long categoryId,

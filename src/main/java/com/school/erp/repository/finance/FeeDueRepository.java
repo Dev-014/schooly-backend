@@ -15,6 +15,10 @@ public interface FeeDueRepository extends JpaRepository<FeeDue, Long> {
     List<FeeDue> findByStudentIdAndSchoolIdAndStatusInOrderByDueDateAsc(Long studentId, Long schoolId, List<String> statuses);
     boolean existsByStudentIdAndFeeStructureIdAndIsAdHocFalse(Long studentId, Long feeStructureId);
 
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.data.jpa.repository.Query("UPDATE FeeDue d SET d.feeStructure = null WHERE d.feeStructure.id = :feeStructureId")
+    void clearFeeStructureReference(@org.springframework.data.repository.query.Param("feeStructureId") Long feeStructureId);
+
     @org.springframework.data.jpa.repository.Query("SELECT DISTINCT d.student.id FROM FeeDue d WHERE d.student.id IN :studentIds AND d.feeStructure.id = :feeStructureId AND (d.isAdHoc = false OR d.isAdHoc IS NULL)")
     List<Long> findStudentIdsWithExistingNonAdHocDue(
             @org.springframework.data.repository.query.Param("studentIds") java.util.Collection<Long> studentIds,

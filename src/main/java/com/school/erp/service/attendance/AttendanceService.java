@@ -88,8 +88,28 @@ public class AttendanceService {
         }
 
         com.school.erp.security.AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
-        if (currentUser != null && currentUser.role() == com.school.erp.entity.auth.UserRole.PARENT && studentParentRepository != null) {
-            List<com.school.erp.entity.student.StudentParent> relations = studentParentRepository.findByIdParentUserId(currentUser.userId());
+        if (currentUser != null && currentUser.role() == com.school.erp.entity.auth.UserRole.STUDENT) {
+            if (classId != null || sectionId != null) {
+                throw new com.school.erp.exception.UnauthorizedException("You do not have access to class attendance");
+            }
+            List<Student> ownStudents = studentRepository.findByUserId(currentUser.userId()).stream()
+                    .filter(student -> student.getSchool() != null && effectiveSchoolId.equals(student.getSchool().getId()))
+                    .toList();
+            if (ownStudents.isEmpty()) throw new ResourceNotFoundException("Student profile not found");
+            if (studentId != null && !studentId.equals(currentUser.userId()) &&
+                    ownStudents.stream().noneMatch(student -> student.getId().equals(studentId))) {
+                throw new com.school.erp.exception.UnauthorizedException("You do not have access to this student's records");
+            }
+            resolvedStudentId = studentId == null || studentId.equals(currentUser.userId())
+                    ? ownStudents.get(0).getId() : studentId;
+        } else if (currentUser != null && currentUser.role() == com.school.erp.entity.auth.UserRole.PARENT) {
+            if (studentParentRepository == null || classId != null || sectionId != null) {
+                throw new com.school.erp.exception.UnauthorizedException("You do not have access to class attendance");
+            }
+            List<com.school.erp.entity.student.StudentParent> relations = studentParentRepository.findByIdParentUserId(currentUser.userId()).stream()
+                    .filter(relation -> relation.getStudent() != null && relation.getStudent().getSchool() != null &&
+                            effectiveSchoolId.equals(relation.getStudent().getSchool().getId()))
+                    .toList();
             if (relations.isEmpty()) {
                 throw new ResourceNotFoundException("No children linked to parent profile");
             }
@@ -301,14 +321,12 @@ public class AttendanceService {
         for (Attendance saved : savedList) {
             responses.add(toResponse(saved));
         }
-        java.util.concurrent.CompletableFuture.runAsync(() -> {
-            for (Attendance saved : savedList) {
-                try {
-                    dispatchAttendanceAlert(effectiveSchoolId, saved.getStudent(), saved);
-                } catch (Exception ignored) {
-                }
+        for (Attendance saved : savedList) {
+            try {
+                dispatchAttendanceAlert(effectiveSchoolId, saved.getStudent(), saved);
+            } catch (Exception ignored) {
             }
-        });
+        }
         return responses;
     }
 
@@ -347,10 +365,10 @@ public class AttendanceService {
                     student,
                     NotificationType.ATTENDANCE_ABSENT,
                     NotificationPriority.HIGH,
-                    "Attendance Alert: Marked Absent",
-                    "You were marked absent on " + saved.getAttendanceDate() + ".",
-                    "Attendance Alert: " + studentName + " Absent",
-                    studentName + " was marked absent on " + saved.getAttendanceDate() + ". Please inform the class teacher if planned.",
+                    "Attendance",
+                    studentName + " marked absent on " + saved.getAttendanceDate() + ".",
+                    "Attendance",
+                    studentName + " marked absent on " + saved.getAttendanceDate() + ".",
                     "/attendance",
                     "ATTENDANCE",
                     saved.getId(),
@@ -362,10 +380,10 @@ public class AttendanceService {
                     student,
                     NotificationType.ATTENDANCE_LATE,
                     NotificationPriority.NORMAL,
-                    "Attendance Alert: Marked Late",
-                    "You were marked late for school on " + saved.getAttendanceDate() + ".",
-                    "Attendance Alert: " + studentName + " Late Arrival",
-                    studentName + " was marked late on " + saved.getAttendanceDate() + ".",
+                    "Attendance",
+                    studentName + " marked late on " + saved.getAttendanceDate() + ".",
+                    "Attendance",
+                    studentName + " marked late on " + saved.getAttendanceDate() + ".",
                     "/attendance",
                     "ATTENDANCE",
                     saved.getId(),
@@ -387,9 +405,10 @@ public class AttendanceService {
         if (currentUser == null) {
             return;
         }
-        // Super Admins and Admins can always mark attendance
+        // Super Admins, Admins, and Staff custom-role users (already checked by @PermissionRequired) can mark attendance
         if (currentUser.role() == com.school.erp.entity.auth.UserRole.SUPER_ADMIN ||
-            currentUser.role() == com.school.erp.entity.auth.UserRole.ADMIN) {
+            currentUser.role() == com.school.erp.entity.auth.UserRole.ADMIN ||
+            currentUser.role() == com.school.erp.entity.auth.UserRole.STAFF) {
             return;
         }
 

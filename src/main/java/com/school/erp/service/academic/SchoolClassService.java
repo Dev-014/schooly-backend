@@ -38,6 +38,11 @@ public class SchoolClassService {
                 .toList();
     }
 
+    public List<SchoolClassResponse> searchClasses(Long schoolId, String search) {
+        return schoolClassRepository.findBySchoolIdAndNameContainingIgnoreCase(authContextService.resolveSchoolId(schoolId), search.strip())
+                .stream().map(this::toResponse).toList();
+    }
+
     public SchoolClassResponse getClassById(Long id, Long schoolId) {
         return toResponse(findClass(id, authContextService.resolveSchoolId(schoolId)));
     }

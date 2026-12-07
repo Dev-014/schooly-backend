@@ -18,6 +18,7 @@ public interface CmsMediaRepository extends JpaRepository<CmsMedia, Long> {
 
     @Query("SELECT m FROM CmsMedia m WHERE (:schoolId IS NULL OR m.schoolId = :schoolId) " +
            "AND LOWER(m.fileName) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) " +
-           "AND (:fileType IS NULL OR LOWER(COALESCE(m.fileType, '')) = LOWER(CAST(:fileType AS string))) ORDER BY m.id DESC")
+           "AND (:fileType IS NULL OR LOWER(COALESCE(m.fileType, '')) = LOWER(CAST(:fileType AS string)) " +
+           "OR (LOWER(CAST(:fileType AS string)) = 'video' AND LOWER(COALESCE(m.fileType, '')) = 'youtube')) ORDER BY m.id DESC")
     List<CmsMedia> searchMedia(@Param("schoolId") Long schoolId, @Param("search") String search, @Param("fileType") String fileType);
 }

@@ -6,6 +6,7 @@ import com.school.erp.dto.feecategory.FeeCategoryResponse;
 import com.school.erp.dto.feestructure.FeeStructureRequest;
 import com.school.erp.dto.feestructure.FeeStructureResponse;
 import com.school.erp.service.finance.FeeMasterService;
+import com.school.erp.security.AuthContextService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,15 +19,19 @@ import java.util.List;
 public class FeeMasterController {
 
     private final FeeMasterService feeMasterService;
+    private final AuthContextService authContextService;
 
-    public FeeMasterController(FeeMasterService feeMasterService) {
+    public FeeMasterController(FeeMasterService feeMasterService, AuthContextService authContextService) {
         this.feeMasterService = feeMasterService;
+        this.authContextService = authContextService;
     }
 
     // --- Categories ---
     @GetMapping("/categories")
-    public ResponseEntity<ApiResponse<List<FeeCategoryResponse>>> getAllCategories(@RequestParam Long schoolId) {
-        return ResponseEntity.ok(ApiResponse.success(feeMasterService.getAllCategories(schoolId), "Categories fetched"));
+    public ResponseEntity<ApiResponse<List<FeeCategoryResponse>>> getAllCategories(@RequestParam Long schoolId, @RequestParam(required = false) String search) {
+        Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
+        var categories = search == null || search.isBlank() ? feeMasterService.getAllCategories(effectiveSchoolId) : feeMasterService.searchCategories(effectiveSchoolId, search);
+        return ResponseEntity.ok(ApiResponse.success(categories, "Categories fetched"));
     }
 
     @PostMapping("/categories")
@@ -47,8 +52,10 @@ public class FeeMasterController {
 
     // --- Structures ---
     @GetMapping("/structures")
-    public ResponseEntity<ApiResponse<List<FeeStructureResponse>>> getAllStructures(@RequestParam Long schoolId, @RequestParam(required = false) Long academicYearId) {
-        return ResponseEntity.ok(ApiResponse.success(feeMasterService.getAllStructures(schoolId, academicYearId), "Structures fetched"));
+    public ResponseEntity<ApiResponse<List<FeeStructureResponse>>> getAllStructures(@RequestParam Long schoolId, @RequestParam(required = false) Long academicYearId, @RequestParam(required = false) String search) {
+        Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
+        var structures = search == null || search.isBlank() ? feeMasterService.getAllStructures(effectiveSchoolId, academicYearId) : feeMasterService.searchStructures(effectiveSchoolId, academicYearId, search);
+        return ResponseEntity.ok(ApiResponse.success(structures, "Structures fetched"));
     }
 
     @GetMapping("/structures/{id}")

@@ -63,15 +63,47 @@ public class StudentLeaveService {
     }
 
     public List<StudentLeaveResponse> getAllLeaves(Long schoolId, Long studentId) {
+        return getAllLeaves(schoolId, studentId, null, null, null, null);
+    }
+
+    public List<StudentLeaveResponse> getAllLeaves(Long schoolId, Long studentId, Long classId, Long sectionId, LocalDate startDate, LocalDate endDate) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
+        if ((startDate == null) != (endDate == null) || (startDate != null && startDate.isAfter(endDate)) ||
+                (sectionId != null && classId == null) || (studentId != null && classId != null) || (classId != null && (startDate == null || endDate == null)) ||
+                (startDate != null && studentId == null && classId == null)) {
+            throw new com.school.erp.exception.BadRequestException("Choose a student or class and a valid date range");
+        }
+        AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
+        if (currentUser != null && (currentUser.role() == UserRole.STUDENT || currentUser.role() == UserRole.PARENT)) {
+            if (classId != null || sectionId != null) throw new ForbiddenException("You do not have access to class leave records");
+            List<Student> accessible = currentUser.role() == UserRole.STUDENT
+                    ? studentRepository.findByUserId(currentUser.userId())
+                    : studentParentRepository.findByIdParentUserId(currentUser.userId()).stream()
+                        .map(relation -> relation.getStudent()).filter(java.util.Objects::nonNull).toList();
+            List<Long> accessibleIds = accessible.stream().filter(s -> s.getSchool() != null && effectiveSchoolId.equals(s.getSchool().getId())).map(Student::getId).toList();
+            if (currentUser.role() == UserRole.STUDENT && studentId != null && studentId.equals(currentUser.userId()) && !accessibleIds.isEmpty()) {
+                studentId = accessibleIds.get(0);
+            }
+            if (studentId == null) {
+                return accessibleIds.stream().flatMap(id -> leaveRepository.findBySchoolIdAndStudentId(effectiveSchoolId, id).stream())
+                        .filter(leave -> (startDate == null || !leave.getToDate().isBefore(startDate)) && (endDate == null || !leave.getFromDate().isAfter(endDate)))
+                        .map(this::toResponse).toList();
+            }
+            if (!accessibleIds.contains(studentId)) throw new ForbiddenException("Choose an accessible student");
+        }
         List<StudentLeave> leaves;
-        if (studentId != null) {
+        if (studentId != null && startDate != null && endDate != null) {
+            leaves = leaveRepository.findBySchoolIdAndStudentIdAndFromDateLessThanEqualAndToDateGreaterThanEqual(effectiveSchoolId, studentId, endDate, startDate);
+        } else if (classId != null && sectionId != null && startDate != null && endDate != null) {
+            leaves = leaveRepository.findBySchoolIdAndStudentSchoolClassIdAndStudentSectionIdAndFromDateLessThanEqualAndToDateGreaterThanEqual(effectiveSchoolId, classId, sectionId, endDate, startDate);
+        } else if (classId != null && startDate != null && endDate != null) {
+            leaves = leaveRepository.findBySchoolIdAndStudentSchoolClassIdAndFromDateLessThanEqualAndToDateGreaterThanEqual(effectiveSchoolId, classId, endDate, startDate);
+        } else if (studentId != null) {
             leaves = leaveRepository.findBySchoolIdAndStudentId(effectiveSchoolId, studentId);
         } else {
             leaves = leaveRepository.findBySchoolId(effectiveSchoolId);
         }
 
-        AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
         if (currentUser != null && currentUser.role() == UserRole.TEACHER) {
             List<ClassTeacherAssignmentResponse> classAssignments =
                     academicService.getMyClassTeacherAssignments(effectiveSchoolId);
@@ -82,13 +114,13 @@ public class StudentLeaveService {
                         if (leave.getStudent() == null || leave.getStudent().getSchoolClass() == null) {
                             return false;
                         }
-                        Long classId = leave.getStudent().getSchoolClass().getId();
-                        Long sectionId = leave.getStudent().getSectionId();
+                        Long leaveClassId = leave.getStudent().getSchoolClass().getId();
+                        Long leaveSectionId = leave.getStudent().getSectionId();
                         boolean matchClassTeacher = classAssignments.stream().anyMatch(a ->
-                                a.classId().equals(classId) && (a.sectionId() == null || a.sectionId().equals(sectionId))
+                                a.classId().equals(leaveClassId) && (a.sectionId() == null || a.sectionId().equals(leaveSectionId))
                         );
                         boolean matchSubjectTeacher = subjectAssignments.stream().anyMatch(a ->
-                                a.classId().equals(classId) && (a.sectionId() == null || a.sectionId().equals(sectionId))
+                                a.classId().equals(leaveClassId) && (a.sectionId() == null || a.sectionId().equals(leaveSectionId))
                         );
                         return matchClassTeacher || matchSubjectTeacher;
                     })
@@ -163,9 +195,8 @@ public class StudentLeaveService {
         StudentLeave saved = leaveRepository.save(leave);
 
         if (notificationService != null) {
-            String title = "Student Leave Request: " + student.getName();
-            String message = student.getName() + " requested leave from " + saved.getFromDate() + " to " + saved.getToDate()
-                    + (saved.getReason() != null && !saved.getReason().isBlank() ? " (Reason: " + saved.getReason() + ")." : ".");
+            String title = "Student Leave";
+            String message = student.getName() + " applied for leave (" + saved.getFromDate() + " to " + saved.getToDate() + ").";
             Map<String, Object> metadata = Map.of(
                     "leaveId", saved.getId(),
                     "studentId", student.getId(),
@@ -256,10 +287,8 @@ public class StudentLeaveService {
                     saved.getStudent(),
                     NotificationType.STUDENT_LEAVE_STATUS_UPDATED,
                     NotificationPriority.HIGH,
-                    "Student Leave " + saved.getStatus() + ": " + saved.getStudent().getName(),
-                    "Leave request for " + saved.getStudent().getName() + " (" + saved.getFromDate() + " to " + saved.getToDate()
-                            + ") has been marked as " + saved.getStatus()
-                            + (saved.getReply() != null && !saved.getReply().isBlank() ? ". Remark: " + saved.getReply() : "."),
+                    "Student Leave",
+                    "Leave " + saved.getStatus().toLowerCase() + " for " + saved.getStudent().getName() + ".",
                     "/app/leave?tab=student",
                     "View Leave Status",
                     "STUDENT_LEAVE",

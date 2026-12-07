@@ -14,11 +14,16 @@ import com.school.erp.entity.superadmin.School;
 import com.school.erp.entity.academic.SchoolClass;
 import com.school.erp.repository.finance.CollectionPlanRepository;
 import com.school.erp.repository.finance.FeeCategoryRepository;
+import com.school.erp.repository.finance.FeeDueRepository;
+import com.school.erp.repository.finance.FeeGenerationBatchRepository;
+import com.school.erp.repository.finance.FeeInvoiceRepository;
 import com.school.erp.repository.finance.FeeStructureItemRepository;
 import com.school.erp.repository.finance.FeeStructureRepository;
+import com.school.erp.repository.finance.StudentFeeStructureRepository;
 import com.school.erp.repository.academic.SchoolClassRepository;
 import com.school.erp.repository.superadmin.SchoolRepository;
 import com.school.erp.service.finance.FeeMasterService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,6 +40,18 @@ public class FeeMasterServiceImpl implements FeeMasterService {
     private final SchoolRepository schoolRepository;
     private final SchoolClassRepository schoolClassRepository;
     private final CollectionPlanRepository collectionPlanRepository;
+
+    @Autowired(required = false)
+    private FeeDueRepository feeDueRepository;
+
+    @Autowired(required = false)
+    private FeeInvoiceRepository feeInvoiceRepository;
+
+    @Autowired(required = false)
+    private StudentFeeStructureRepository studentFeeStructureRepository;
+
+    @Autowired(required = false)
+    private FeeGenerationBatchRepository feeGenerationBatchRepository;
 
     public FeeMasterServiceImpl(FeeCategoryRepository feeCategoryRepository,
                                 FeeStructureRepository feeStructureRepository,
@@ -58,6 +75,12 @@ public class FeeMasterServiceImpl implements FeeMasterService {
     @Override
     public List<FeeCategoryResponse> getAllCategories(Long schoolId) {
         return feeCategoryRepository.findBySchoolId(schoolId).stream().map(this::mapToCategoryResponse).collect(Collectors.toList());
+    }
+
+    @Override
+    public List<FeeCategoryResponse> searchCategories(Long schoolId, String search) {
+        return feeCategoryRepository.findBySchoolIdAndNameContainingIgnoreCase(schoolId, search.trim()).stream()
+                .map(this::mapToCategoryResponse).collect(Collectors.toList());
     }
 
     @Override
@@ -100,6 +123,14 @@ public class FeeMasterServiceImpl implements FeeMasterService {
         } else {
             structures = feeStructureRepository.findBySchoolId(schoolId);
         }
+        return structures.stream().map(this::mapToStructureResponse).collect(Collectors.toList());
+    }
+
+    @Override
+    public List<FeeStructureResponse> searchStructures(Long schoolId, Long academicYearId, String search) {
+        List<FeeStructure> structures = academicYearId == null
+                ? feeStructureRepository.findBySchoolIdAndNameContainingIgnoreCase(schoolId, search.trim())
+                : feeStructureRepository.findBySchoolIdAndAcademicYearIdAndNameContainingIgnoreCase(schoolId, academicYearId, search.trim());
         return structures.stream().map(this::mapToStructureResponse).collect(Collectors.toList());
     }
 
@@ -190,6 +221,18 @@ public class FeeMasterServiceImpl implements FeeMasterService {
     public void deleteStructure(Long id, Long schoolId) {
         FeeStructure structure = feeStructureRepository.findById(id).orElseThrow(() -> new RuntimeException("Structure not found"));
         if (!structure.getSchool().getId().equals(schoolId)) throw new RuntimeException("Unauthorized access to structure");
+        if (feeDueRepository != null) {
+            feeDueRepository.clearFeeStructureReference(id);
+        }
+        if (feeInvoiceRepository != null) {
+            feeInvoiceRepository.clearFeeStructureReference(id);
+        }
+        if (studentFeeStructureRepository != null) {
+            studentFeeStructureRepository.deleteByFeeStructureId(id);
+        }
+        if (feeGenerationBatchRepository != null) {
+            feeGenerationBatchRepository.deleteByFeeStructureId(id);
+        }
         feeStructureRepository.delete(structure);
     }
 

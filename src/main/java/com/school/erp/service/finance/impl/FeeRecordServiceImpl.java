@@ -77,10 +77,13 @@ public class FeeRecordServiceImpl implements FeeRecordService {
         AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
         boolean schoolScope = hasSchoolScope(effectiveSchoolId, currentUser);
+        boolean dueOnly = "DUE".equalsIgnoreCase(status);
 
         Page<Student> students;
         if (schoolScope) {
-            students = studentRepository.findBySchoolIdAndSearchAndClassIdAndSectionId(effectiveSchoolId, safeSearch, classId, sectionId, pageable);
+            students = dueOnly
+                    ? studentRepository.findStudentsWithBalance(effectiveSchoolId, safeSearch, classId, sectionId, pageable)
+                    : studentRepository.findBySchoolIdAndSearchAndClassIdAndSectionId(effectiveSchoolId, safeSearch, classId, sectionId, pageable);
         } else {
             List<Long> assignedClassIds = teacherFeeService.getAssignedClasses(effectiveSchoolId).stream()
                     .map(TeacherClassResponse::getClassId)
@@ -96,9 +99,13 @@ public class FeeRecordServiceImpl implements FeeRecordService {
                 if (!assignedClassIds.contains(classId)) {
                     return Page.empty(pageable);
                 }
-                students = studentRepository.findBySchoolIdAndSearchAndClassIdAndSectionId(effectiveSchoolId, safeSearch, classId, sectionId, pageable);
+                students = dueOnly
+                        ? studentRepository.findStudentsWithBalance(effectiveSchoolId, safeSearch, classId, sectionId, pageable)
+                        : studentRepository.findBySchoolIdAndSearchAndClassIdAndSectionId(effectiveSchoolId, safeSearch, classId, sectionId, pageable);
             } else {
-                students = studentRepository.findBySchoolIdAndSearchAndClassIdIn(effectiveSchoolId, safeSearch, assignedClassIds, pageable);
+                students = dueOnly
+                        ? studentRepository.findAssignedStudentsWithBalance(effectiveSchoolId, safeSearch, assignedClassIds, pageable)
+                        : studentRepository.findBySchoolIdAndSearchAndClassIdIn(effectiveSchoolId, safeSearch, assignedClassIds, pageable);
             }
         }
 

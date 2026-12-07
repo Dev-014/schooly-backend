@@ -90,11 +90,22 @@ public class AcademicService {
                 .toList();
     }
 
+    public List<AcademicYearResponse> searchAcademicYears(Long schoolId, String search) {
+        Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
+        entitlementService.enforceModuleAccess(effectiveSchoolId, "ACADEMICS");
+        String term = search.strip();
+        return academicYearRepository.findBySchoolIdAndNameContainingIgnoreCaseOrSchoolIdAndDisplayNameContainingIgnoreCase(effectiveSchoolId, term, effectiveSchoolId, term)
+                .stream().map(this::toYearResponse).toList();
+    }
+
     @Transactional
     public AcademicYearResponse createAcademicYear(AcademicYearRequest request) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(request.schoolId());
         entitlementService.enforceModuleAccess(effectiveSchoolId, "ACADEMICS");
         entitlementService.enforceSchoolActive(effectiveSchoolId);
+        if (request.startDate() != null && request.endDate() != null && request.endDate().isBefore(request.startDate())) {
+            throw new com.school.erp.exception.BadRequestException("End date must be on or after start date");
+        }
 
         School school = getSchool(effectiveSchoolId);
         AcademicYear year = new AcademicYear();
@@ -135,6 +146,9 @@ public class AcademicService {
 
         AcademicYear target = academicYearRepository.findByIdAndSchoolId(id, effectiveSchoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Academic year not found"));
+        java.time.LocalDate start = request.startDate() != null ? request.startDate() : target.getStartDate();
+        java.time.LocalDate end = request.endDate() != null ? request.endDate() : target.getEndDate();
+        if (start != null && end != null && end.isBefore(start)) throw new com.school.erp.exception.BadRequestException("End date must be on or after start date");
         if (request.name() != null) target.setName(request.name());
         if (request.displayName() != null) target.setDisplayName(request.displayName());
         if (request.startDate() != null) target.setStartDate(request.startDate());
@@ -214,9 +228,15 @@ public class AcademicService {
 
     // --- Subjects ---
     public List<SubjectResponse> getSubjects(Long schoolId, String gradeLevel) {
+        return getSubjects(schoolId, gradeLevel, null);
+    }
+
+    public List<SubjectResponse> getSubjects(Long schoolId, String gradeLevel, String search) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
         entitlementService.enforceModuleAccess(effectiveSchoolId, "ACADEMICS");
-        List<Subject> list = gradeLevel == null
+        List<Subject> list = search != null && !search.isBlank()
+                ? (gradeLevel == null ? subjectRepository.findBySchoolIdAndNameContainingIgnoreCase(effectiveSchoolId, search.strip()) : subjectRepository.findBySchoolIdAndGradeLevelAndNameContainingIgnoreCase(effectiveSchoolId, gradeLevel, search.strip()))
+                : gradeLevel == null
                 ? subjectRepository.findBySchoolId(effectiveSchoolId)
                 : subjectRepository.findBySchoolIdAndGradeLevel(effectiveSchoolId, gradeLevel);
         return list.stream().map(this::toSubjectResponse).toList();
@@ -321,6 +341,7 @@ public class AcademicService {
 
         TimetablePeriod p = periodRepository.findByIdAndSchoolId(id, effectiveSchoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Timetable period not found"));
+        timetableEntryRepository.deleteBySchoolIdAndPeriodId(effectiveSchoolId, id);
         periodRepository.delete(p);
     }
 
@@ -344,6 +365,16 @@ public class AcademicService {
                 list = assignmentRepository.findBySchoolIdAndStatus(effectiveSchoolId, "ACTIVE");
             }
         }
+        return list.stream().map(this::toAssignmentResponse).toList();
+    }
+
+    public List<ClassTeacherAssignmentResponse> getClassTeacherAssignments(Long schoolId, Long academicYearId, Long classId, Long sectionId) {
+        Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
+        entitlementService.enforceModuleAccess(effectiveSchoolId, "ACADEMICS");
+        if (academicYearId == null || classId == null) throw new com.school.erp.exception.BadRequestException("Choose an academic session and class");
+        var list = sectionId == null
+                ? assignmentRepository.findBySchoolIdAndAcademicYearIdAndSchoolClassId(effectiveSchoolId, academicYearId, classId)
+                : assignmentRepository.findBySchoolIdAndAcademicYearIdAndSchoolClassIdAndSectionId(effectiveSchoolId, academicYearId, classId, sectionId);
         return list.stream().map(this::toAssignmentResponse).toList();
     }
 
@@ -530,6 +561,9 @@ public class AcademicService {
                 .orElseThrow(() -> new ResourceNotFoundException("Class not found"));
         Section section = sectionRepository.findByIdAndSchoolId(request.sectionId(), effectiveSchoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Section not found"));
+        if (section.getSchoolClass() == null || !schoolClass.getId().equals(section.getSchoolClass().getId())) {
+            throw new com.school.erp.exception.BadRequestException("Section does not belong to the selected class");
+        }
         AcademicYear year = academicYearRepository.findByIdAndSchoolId(request.academicYearId(), effectiveSchoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Academic Year not found"));
 
@@ -765,6 +799,36 @@ public class AcademicService {
         }
     }
 
+    @Transactional
+    public List<ClassSubjectAssignmentResponse> appendSubjectsToClass(ClassSubjectAssignmentRequest request) {
+        Long effectiveSchoolId = authContextService.resolveSchoolId(request.schoolId());
+        entitlementService.enforceModuleAccess(effectiveSchoolId, "ACADEMICS");
+        entitlementService.enforceSchoolActive(effectiveSchoolId);
+        School school = getSchool(effectiveSchoolId);
+        SchoolClass schoolClass = classRepository.findByIdAndSchoolId(request.classId(), effectiveSchoolId)
+                .orElseThrow(() -> new ResourceNotFoundException("Class not found"));
+        AcademicYear year = academicYearRepository.findByIdAndSchoolId(request.academicYearId(), effectiveSchoolId)
+                .orElseThrow(() -> new ResourceNotFoundException("Academic Year not found"));
+        List<Section> sections;
+        if (request.sectionId() != null) {
+            Section section = sectionRepository.findByIdAndSchoolId(request.sectionId(), effectiveSchoolId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Section not found"));
+            if (section.getSchoolClass() == null || !schoolClass.getId().equals(section.getSchoolClass().getId()))
+                throw new com.school.erp.exception.BadRequestException("Section does not belong to the selected class");
+            sections = List.of(section);
+        } else {
+            sections = sectionRepository.findBySchoolIdAndSchoolClassId(effectiveSchoolId, schoolClass.getId());
+        }
+        List<ClassSubjectAssignmentResponse> responses = new java.util.ArrayList<>();
+        for (var entry : request.subjects()) {
+            Subject subject = subjectRepository.findByIdAndSchoolId(entry.subjectId(), effectiveSchoolId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Subject not found: " + entry.subjectId()));
+            if (sections.isEmpty()) responses.add(toClassSubjectAssignmentResponse(upsertClassSubjectAssignment(school, schoolClass, null, subject, year, entry.subjectType())));
+            else for (Section section : sections) responses.add(toClassSubjectAssignmentResponse(upsertClassSubjectAssignment(school, schoolClass, section, subject, year, entry.subjectType())));
+        }
+        return responses;
+    }
+
     private ClassSubjectAssignment upsertClassSubjectAssignment(
             School school,
             SchoolClass schoolClass,
@@ -918,20 +982,39 @@ public class AcademicService {
     // =========================================================
 
     public List<TimetableEntryResponse> getTimetableGrid(Long schoolId, Long classId, Long sectionId, String dayOfWeek, Long academicYearId, Long teacherId) {
+        return getTimetableGrid(schoolId, classId, sectionId, dayOfWeek, academicYearId, teacherId, null);
+    }
+
+    public List<TimetableEntryResponse> getTimetableGrid(Long schoolId, Long classId, Long sectionId, String dayOfWeek, Long academicYearId, Long teacherId, Boolean mine) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
         entitlementService.enforceModuleAccess(effectiveSchoolId, "ACADEMICS");
+
+        Long effectiveTeacherId = teacherId;
+        if (Boolean.TRUE.equals(mine) && effectiveTeacherId == null) {
+            com.school.erp.security.AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
+            if (currentUser == null || currentUser.userId() == null) {
+                return List.of();
+            }
+            Staff staff = staffRepository.findBySchoolIdAndUserId(effectiveSchoolId, currentUser.userId())
+                    .or(() -> staffRepository.findByUserId(currentUser.userId()))
+                    .orElse(null);
+            if (staff == null) {
+                return List.of();
+            }
+            effectiveTeacherId = staff.getId();
+        }
 
         Long effectiveYearId = resolveActiveYear(effectiveSchoolId, academicYearId);
         if (effectiveYearId == null) return List.of();
 
         List<TimetableEntry> entries;
-        if (teacherId != null) {
+        if (effectiveTeacherId != null) {
             if (dayOfWeek != null && !dayOfWeek.isBlank()) {
                 entries = timetableEntryRepository.findBySchoolIdAndTeacherIdAndDayOfWeekAndAcademicYearId(
-                        effectiveSchoolId, teacherId, dayOfWeek.toUpperCase(), effectiveYearId);
+                        effectiveSchoolId, effectiveTeacherId, dayOfWeek.toUpperCase(), effectiveYearId);
             } else {
                 entries = timetableEntryRepository.findBySchoolIdAndTeacherIdAndAcademicYearId(
-                        effectiveSchoolId, teacherId, effectiveYearId);
+                        effectiveSchoolId, effectiveTeacherId, effectiveYearId);
             }
         } else if (classId != null && sectionId != null && dayOfWeek != null && !dayOfWeek.isBlank()) {
             entries = timetableEntryRepository.findBySchoolIdAndSchoolClassIdAndSectionIdAndDayOfWeekAndAcademicYearId(

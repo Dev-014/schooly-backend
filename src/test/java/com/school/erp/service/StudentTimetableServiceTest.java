@@ -140,7 +140,6 @@ class StudentTimetableServiceTest {
     void getStudentTimetable_WhenNoDbEntries_ShouldReturnEmptyListWithoutFabricatingClasses() {
         when(studentProfileService.resolveStudent(eq(16L), eq(4L), any())).thenReturn(student);
         when(academicService.getTimetableGrid(eq(4L), eq(10L), eq(12L), any(), any())).thenReturn(List.of());
-        when(academicService.getTimetableGrid(eq(4L), eq(10L), eq(null), any(), any())).thenReturn(List.of());
 
         StudentTimetableResponse response = studentTimetableService.getStudentTimetable(16L, 4L, null, null);
 

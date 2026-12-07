@@ -16,6 +16,7 @@ public interface CmsNoticeRepository extends JpaRepository<CmsNotice, Long> {
 
     @Query("SELECT n FROM CmsNotice n WHERE (:schoolId IS NULL OR n.schoolId = :schoolId) " +
            "AND (LOWER(n.title) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) " +
+           "OR LOWER(COALESCE(n.url, '')) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) " +
            "OR LOWER(COALESCE(n.description, '')) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%'))) ORDER BY n.id DESC")
     List<CmsNotice> searchNotices(@Param("schoolId") Long schoolId, @Param("search") String search);
 }

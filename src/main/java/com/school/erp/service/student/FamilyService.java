@@ -163,12 +163,43 @@ public class FamilyService {
 
     public List<FamilyResponse> searchFamilies(String query, Long schoolId) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
-        String searchQuery = query.toLowerCase();
-        
+        String searchQuery = query == null ? "" : query.trim().toLowerCase();
+        if (searchQuery.isEmpty()) {
+            return List.of();
+        }
+
         return familyRepository.findBySchoolId(effectiveSchoolId).stream()
-                .filter(f -> f.getFamilyCode().toLowerCase().contains(searchQuery))
+                .filter(f -> matchesFamilyQuery(f, searchQuery))
                 .map(this::toResponse)
                 .toList();
+    }
+
+    private boolean matchesFamilyQuery(Family family, String searchQuery) {
+        if (family.getFamilyCode() != null && family.getFamilyCode().toLowerCase().contains(searchQuery)) {
+            return true;
+        }
+        List<Student> members = studentRepository.findByFamilyId(family.getId());
+        for (Student s : members) {
+            if (containsIgnoreCase(s.getName(), searchQuery)
+                    || containsIgnoreCase(s.getFirstName(), searchQuery)
+                    || containsIgnoreCase(s.getLastName(), searchQuery)
+                    || containsIgnoreCase(s.getAdmissionNo(), searchQuery)
+                    || containsIgnoreCase(s.getGuardianName(), searchQuery)
+                    || containsIgnoreCase(s.getGuardianPhone(), searchQuery)
+                    || containsIgnoreCase(s.getFatherName(), searchQuery)
+                    || containsIgnoreCase(s.getFatherPhone(), searchQuery)
+                    || containsIgnoreCase(s.getMotherName(), searchQuery)
+                    || containsIgnoreCase(s.getMotherPhone(), searchQuery)
+                    || containsIgnoreCase(s.getPhone(), searchQuery)
+                    || containsIgnoreCase(s.getAlternatePhone(), searchQuery)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean containsIgnoreCase(String value, String query) {
+        return value != null && value.toLowerCase().contains(query);
     }
 
     private FamilyResponse toResponse(Family family) {

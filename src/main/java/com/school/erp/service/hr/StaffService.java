@@ -44,6 +44,10 @@ public class StaffService {
     private final RoleSyncService roleSyncService;
     private final RoleRepository roleRepository;
     private final UserRoleMappingRepository userRoleMappingRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.school.erp.repository.hr.SchoolDepartmentRepository departmentRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.school.erp.repository.hr.SchoolDesignationRepository designationRepository;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private StaffPayrollDetailsRepository staffPayrollDetailsRepository;
@@ -74,7 +78,56 @@ public class StaffService {
 
     public List<StaffResponse> getAllStaff(Long schoolId) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
-        List<Staff> staffList = staffRepository.findBySchoolId(effectiveSchoolId);
+        return mapStaff(effectiveSchoolId, staffRepository.findBySchoolId(effectiveSchoolId));
+    }
+
+    public org.springframework.data.domain.Page<StaffResponse> searchStaff(Long schoolId, String search, String department, String role, String status, org.springframework.data.domain.Pageable pageable) {
+        Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
+        String term = search == null ? "" : search.strip().toLowerCase(java.util.Locale.ROOT);
+        String dept = department == null ? "" : department.strip().toLowerCase(java.util.Locale.ROOT);
+        String roleName = role == null ? "" : role.strip().toLowerCase(java.util.Locale.ROOT);
+        String staffStatus = status == null ? "" : status.strip().toUpperCase(java.util.Locale.ROOT);
+        org.springframework.data.jpa.domain.Specification<Staff> specification = (root, query, cb) -> {
+            java.util.List<jakarta.persistence.criteria.Predicate> filters = new java.util.ArrayList<>();
+            filters.add(cb.equal(root.get("school").get("id"), effectiveSchoolId));
+            if (!staffStatus.isBlank()) filters.add(cb.equal(cb.upper(root.get("status")), staffStatus));
+            if (!dept.isBlank()) {
+                var departments = query.subquery(Long.class);
+                var departmentRoot = departments.from(com.school.erp.entity.hr.SchoolDepartment.class);
+                departments.select(departmentRoot.get("id")).where(cb.equal(departmentRoot.get("school").get("id"), effectiveSchoolId), cb.equal(cb.lower(departmentRoot.get("name")), dept));
+                filters.add(cb.or(cb.equal(cb.lower(root.get("department")), dept), root.get("departmentId").in(departments)));
+            }
+            if (!roleName.isBlank()) {
+                var roles = query.subquery(Long.class);
+                var mapping = roles.from(UserRoleMapping.class);
+                roles.select(mapping.get("id")).where(cb.equal(mapping.get("schoolId"), effectiveSchoolId), cb.isTrue(mapping.get("isActive")), cb.equal(mapping.get("user").get("id"), root.get("userId")), cb.equal(cb.lower(mapping.get("role").get("name")), roleName));
+                filters.add(cb.exists(roles));
+            }
+            if (!term.isBlank()) {
+                String pattern = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+                java.util.List<jakarta.persistence.criteria.Predicate> matches = new java.util.ArrayList<>();
+                for (String field : List.of("firstName", "lastName", "email", "phone", "staffCode", "biometricId", "department", "designation")) {
+                    matches.add(cb.like(cb.lower(cb.coalesce(root.<String>get(field), "")), pattern, '\\'));
+                }
+                try { matches.add(cb.equal(root.get("id"), Long.valueOf(term))); } catch (NumberFormatException ignored) { }
+                matches.add(cb.like(cb.lower(cb.concat(cb.concat(cb.coalesce(root.<String>get("firstName"), ""), " "), cb.coalesce(root.<String>get("lastName"), ""))), pattern, '\\'));
+                var users = query.subquery(Long.class);
+                var user = users.from(User.class);
+                users.select(user.get("id")).where(cb.equal(user.get("id"), root.get("userId")), cb.or(
+                        cb.like(cb.lower(cb.coalesce(user.<String>get("name"), "")), pattern, '\\'),
+                        cb.like(cb.lower(cb.coalesce(user.<String>get("email"), "")), pattern, '\\'),
+                        cb.like(cb.lower(cb.coalesce(user.<String>get("phone"), "")), pattern, '\\')));
+                matches.add(cb.exists(users));
+                filters.add(cb.or(matches.toArray(jakarta.persistence.criteria.Predicate[]::new)));
+            }
+            return cb.and(filters.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        };
+        var page = staffRepository.findAll(specification, pageable);
+        List<StaffResponse> mapped = mapStaff(effectiveSchoolId, page.getContent());
+        return new org.springframework.data.domain.PageImpl<>(mapped, pageable, page.getTotalElements());
+    }
+
+    private List<StaffResponse> mapStaff(Long effectiveSchoolId, List<Staff> staffList) {
         if (staffList.isEmpty()) {
             return List.of();
         }
@@ -99,10 +152,17 @@ public class StaffService {
                 : userRepository.findAllById(userIds).stream()
                         .collect(Collectors.toMap(User::getId, u -> u, (u1, u2) -> u1));
 
+        java.util.Set<Long> managerIds = staffList.stream().map(Staff::getReportingManagerId).filter(java.util.Objects::nonNull).collect(Collectors.toSet());
         Map<Long, Staff> staffById = staffList.stream()
                 .collect(Collectors.toMap(Staff::getId, s -> s, (s1, s2) -> s1));
+        managerIds.removeAll(staffById.keySet());
+        if (!managerIds.isEmpty()) staffRepository.findByIdInAndSchoolId(managerIds, effectiveSchoolId).forEach(manager -> staffById.put(manager.getId(), manager));
+        var departmentIds = staffList.stream().map(Staff::getDepartmentId).filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        var designationIds = staffList.stream().map(Staff::getDesignationId).filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, String> departments = departmentRepository == null || departmentIds.isEmpty() ? Map.of() : departmentRepository.findBySchoolIdAndIdIn(effectiveSchoolId, departmentIds).stream().collect(Collectors.toMap(com.school.erp.entity.hr.SchoolDepartment::getId, com.school.erp.entity.hr.SchoolDepartment::getName));
+        Map<Long, String> designations = designationRepository == null || designationIds.isEmpty() ? Map.of() : designationRepository.findBySchoolIdAndIdIn(effectiveSchoolId, designationIds).stream().collect(Collectors.toMap(com.school.erp.entity.hr.SchoolDesignation::getId, com.school.erp.entity.hr.SchoolDesignation::getName));
 
-        Map<Long, String> assignmentMap = classTeacherAssignmentRepository.findBySchoolIdAndStatus(effectiveSchoolId, "ACTIVE").stream()
+        Map<Long, String> assignmentMap = classTeacherAssignmentRepository.findBySchoolIdAndStaffIdInAndStatus(effectiveSchoolId, staffList.stream().map(Staff::getId).toList(), "ACTIVE").stream()
                 .collect(Collectors.toMap(
                         a -> a.getStaff().getId(),
                         a -> {
@@ -121,7 +181,9 @@ public class StaffService {
                         assignmentMap.get(staff.getId()),
                         staff.getUserId() != null ? rolesMap.getOrDefault(staff.getUserId(), List.of()) : List.of(),
                         usersById,
-                        staffById
+                        staffById,
+                        departments,
+                        designations
                 ))
                 .toList();
     }
@@ -445,6 +507,14 @@ public class StaffService {
             Map<Long, User> usersById,
             Map<Long, Staff> staffById
     ) {
+        return toResponse(staff, assignedClassAndSection, roles, usersById, staffById, Map.of(), Map.of());
+    }
+
+    private StaffResponse toResponse(
+            Staff staff, String assignedClassAndSection, List<String> roles,
+            Map<Long, User> usersById, Map<Long, Staff> staffById,
+            Map<Long, String> departments, Map<Long, String> designations
+    ) {
         String firstName = staff.getFirstName();
         String lastName = staff.getLastName();
         String email = staff.getEmail();
@@ -489,8 +559,8 @@ public class StaffService {
                 staff.getStatus(),
                 firstName,
                 lastName,
-                staff.getDepartment(),
-                staff.getDesignation(),
+                staff.getDepartmentId() != null ? departments.getOrDefault(staff.getDepartmentId(), staff.getDepartment()) : staff.getDepartment(),
+                staff.getDesignationId() != null ? designations.getOrDefault(staff.getDesignationId(), staff.getDesignation()) : staff.getDesignation(),
                 staff.getPhotoUrl(),
                 phone,
                 email,

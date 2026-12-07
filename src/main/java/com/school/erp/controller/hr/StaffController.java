@@ -1,6 +1,7 @@
 package com.school.erp.controller.hr;
 
 import com.school.erp.api.ApiResponse;
+import com.school.erp.api.PaginationMeta;
 import com.school.erp.dto.staff.StaffRequest;
 import com.school.erp.dto.staff.StaffResponse;
 import com.school.erp.service.hr.StaffService;
@@ -33,7 +34,19 @@ public class StaffController {
     }
 
     @GetMapping
-    public ResponseEntity<ApiResponse<List<StaffResponse>>> getAllStaff(@RequestParam(required = false) Long schoolId) {
+    public ResponseEntity<ApiResponse<List<StaffResponse>>> getAllStaff(@RequestParam(required = false) Long schoolId,
+            @RequestParam(required = false) String search, @RequestParam(required = false) String department,
+            @RequestParam(required = false) String role, @RequestParam(required = false) String status,
+            @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) String sortBy, @RequestParam(required = false) String sortDirection) {
+        if (page != null || size != null || search != null || department != null || role != null || status != null) {
+            java.util.Map<String, String> allowedSorts = java.util.Map.of("staffId", "staffCode", "name", "firstName", "department", "department", "designation", "designation", "mobile", "phone", "biometricId", "biometricId");
+            String sortField = allowedSorts.getOrDefault(sortBy == null ? "" : sortBy, "firstName");
+            var direction = "desc".equalsIgnoreCase(sortDirection) ? org.springframework.data.domain.Sort.Direction.DESC : org.springframework.data.domain.Sort.Direction.ASC;
+            var pageable = org.springframework.data.domain.PageRequest.of(Math.max(0, page == null ? 0 : page), Math.min(100, Math.max(1, size == null ? 20 : size)), org.springframework.data.domain.Sort.by(direction, sortField).and(org.springframework.data.domain.Sort.by("id")));
+            var result = staffService.searchStaff(schoolId, search, department, role, status, pageable);
+            return ResponseEntity.ok(ApiResponse.success(result.getContent(), "Staff fetched successfully", new PaginationMeta(result.getNumber(), result.getSize(), result.getTotalElements())));
+        }
         return ResponseEntity.ok(ApiResponse.success(
                 staffService.getAllStaff(schoolId),
                 "Staff fetched successfully"

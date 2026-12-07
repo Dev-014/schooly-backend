@@ -90,7 +90,7 @@ public class StudentTimetableService {
             }
         }
 
-        if (entries == null || entries.isEmpty()) {
+        if ((entries == null || entries.isEmpty()) && sectionId == null) {
             try {
                 entries = academicService.getTimetableGrid(effectiveSchoolId, classId, null, dayOfWeek, null);
             } catch (Exception ignored) {

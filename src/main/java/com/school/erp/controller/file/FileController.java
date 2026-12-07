@@ -40,7 +40,16 @@ public class FileController {
     private final ObjectStorageProvider objectStorageProvider;
 
     @PostMapping("/upload-init")
-    @PermissionRequired("files.file.upload")
+    @PermissionRequired({
+            "files.file.upload",
+            "income.transaction.edit",
+            "expense.transaction.edit",
+            "student_info.student_admission.edit",
+            "homework.homework_list.edit",
+            "homework.classwork.edit",
+            "leave_management.student_leaves.edit",
+            "leave_management.staff_leaves.edit"
+    })
     @Operation(summary = "Initiate file upload and obtain short-lived presigned S3 upload URL")
     public ResponseEntity<ApiResponse<FileUploadInitResponse>> initiateUpload(
             @Valid @RequestBody FileUploadInitRequest request,
@@ -145,7 +154,16 @@ public class FileController {
     }
 
     @PostMapping("/{fileId}/complete")
-    @PermissionRequired("files.file.upload")
+    @PermissionRequired({
+            "files.file.upload",
+            "income.transaction.edit",
+            "expense.transaction.edit",
+            "student_info.student_admission.edit",
+            "homework.homework_list.edit",
+            "homework.classwork.edit",
+            "leave_management.student_leaves.edit",
+            "leave_management.staff_leaves.edit"
+    })
     @Operation(summary = "Complete upload, verify S3 object, validate signatures, scan malware, and activate file")
     public ResponseEntity<ApiResponse<FileResponseDto>> completeUpload(
             @PathVariable UUID fileId,
@@ -158,7 +176,15 @@ public class FileController {
     }
 
     @GetMapping("/{fileId}")
-    @PermissionRequired("files.file.view")
+    @PermissionRequired({
+            "files.file.view",
+            "income.transaction.view",
+            "expense.transaction.view",
+            "homework.homework_list.view",
+            "homework.classwork.view",
+            "leave_management.student_leaves.view",
+            "leave_management.staff_leaves.view"
+    })
     @Operation(summary = "Get file metadata")
     public ResponseEntity<ApiResponse<FileResponseDto>> getFileMetadata(@PathVariable UUID fileId) {
         FileResponseDto response = fileManagementService.getFileMetadata(fileId);
@@ -166,7 +192,16 @@ public class FileController {
     }
 
     @GetMapping("/{fileId}/download")
-    @PermissionRequired({"files.file.download", "files.file.view"})
+    @PermissionRequired({
+            "files.file.download",
+            "files.file.view",
+            "income.transaction.view",
+            "expense.transaction.view",
+            "homework.homework_list.view",
+            "homework.classwork.view",
+            "leave_management.student_leaves.view",
+            "leave_management.staff_leaves.view"
+    })
     @Operation(summary = "Generate short-lived presigned download or preview URL")
     public ResponseEntity<ApiResponse<FileDownloadResponse>> getDownloadUrl(
             @PathVariable UUID fileId,
@@ -179,7 +214,15 @@ public class FileController {
     }
 
     @GetMapping
-    @PermissionRequired("files.file.view")
+    @PermissionRequired({
+            "files.file.view",
+            "income.transaction.view",
+            "expense.transaction.view",
+            "homework.homework_list.view",
+            "homework.classwork.view",
+            "leave_management.student_leaves.view",
+            "leave_management.staff_leaves.view"
+    })
     @Operation(summary = "List and filter files by entity, category, or status")
     public ResponseEntity<ApiResponse<List<FileResponseDto>>> listFiles(
             @RequestParam(required = false) FileEntityType entityType,
