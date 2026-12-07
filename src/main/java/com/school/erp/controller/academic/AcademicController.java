@@ -326,10 +326,11 @@ public class AcademicController {
             @RequestParam(required = false) Long sectionId,
             @RequestParam(required = false) String dayOfWeek,
             @RequestParam(required = false) Long academicYearId,
-            @RequestParam(required = false) Long teacherId
+            @RequestParam(required = false) Long teacherId,
+            @RequestParam(required = false) Boolean mine
     ) {
         return ResponseEntity.ok(ApiResponse.success(
-                academicService.getTimetableGrid(schoolId, classId, sectionId, dayOfWeek, academicYearId, teacherId),
+                academicService.getTimetableGrid(schoolId, classId, sectionId, dayOfWeek, academicYearId, teacherId, mine),
                 "Timetable grid fetched successfully"
         ));
     }

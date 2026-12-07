@@ -982,20 +982,39 @@ public class AcademicService {
     // =========================================================
 
     public List<TimetableEntryResponse> getTimetableGrid(Long schoolId, Long classId, Long sectionId, String dayOfWeek, Long academicYearId, Long teacherId) {
+        return getTimetableGrid(schoolId, classId, sectionId, dayOfWeek, academicYearId, teacherId, null);
+    }
+
+    public List<TimetableEntryResponse> getTimetableGrid(Long schoolId, Long classId, Long sectionId, String dayOfWeek, Long academicYearId, Long teacherId, Boolean mine) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
         entitlementService.enforceModuleAccess(effectiveSchoolId, "ACADEMICS");
+
+        Long effectiveTeacherId = teacherId;
+        if (Boolean.TRUE.equals(mine) && effectiveTeacherId == null) {
+            com.school.erp.security.AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
+            if (currentUser == null || currentUser.userId() == null) {
+                return List.of();
+            }
+            Staff staff = staffRepository.findBySchoolIdAndUserId(effectiveSchoolId, currentUser.userId())
+                    .or(() -> staffRepository.findByUserId(currentUser.userId()))
+                    .orElse(null);
+            if (staff == null) {
+                return List.of();
+            }
+            effectiveTeacherId = staff.getId();
+        }
 
         Long effectiveYearId = resolveActiveYear(effectiveSchoolId, academicYearId);
         if (effectiveYearId == null) return List.of();
 
         List<TimetableEntry> entries;
-        if (teacherId != null) {
+        if (effectiveTeacherId != null) {
             if (dayOfWeek != null && !dayOfWeek.isBlank()) {
                 entries = timetableEntryRepository.findBySchoolIdAndTeacherIdAndDayOfWeekAndAcademicYearId(
-                        effectiveSchoolId, teacherId, dayOfWeek.toUpperCase(), effectiveYearId);
+                        effectiveSchoolId, effectiveTeacherId, dayOfWeek.toUpperCase(), effectiveYearId);
             } else {
                 entries = timetableEntryRepository.findBySchoolIdAndTeacherIdAndAcademicYearId(
-                        effectiveSchoolId, teacherId, effectiveYearId);
+                        effectiveSchoolId, effectiveTeacherId, effectiveYearId);
             }
         } else if (classId != null && sectionId != null && dayOfWeek != null && !dayOfWeek.isBlank()) {
             entries = timetableEntryRepository.findBySchoolIdAndSchoolClassIdAndSectionIdAndDayOfWeekAndAcademicYearId(
