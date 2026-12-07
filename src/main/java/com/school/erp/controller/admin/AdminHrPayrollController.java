@@ -155,4 +155,16 @@ public class AdminHrPayrollController {
             @PathVariable Long id) {
         return ResponseEntity.ok(payrollService.getMyPayslip(resolveSchoolId(pathSchoolId, paramSchoolId), id));
     }
+
+    @GetMapping(value = "/my/{id}/payslip/pdf", produces = org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> getMyPayslipPdf(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @PathVariable Long id) {
+        byte[] pdfBytes = payrollService.getMyPayslipPdf(resolveSchoolId(pathSchoolId, paramSchoolId), id);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"payslip-" + id + ".pdf\"")
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .body(pdfBytes);
+    }
 }

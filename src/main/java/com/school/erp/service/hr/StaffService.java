@@ -4,8 +4,10 @@ import com.school.erp.dto.staff.StaffRequest;
 import com.school.erp.dto.staff.StaffResponse;
 import com.school.erp.entity.superadmin.School;
 import com.school.erp.entity.hr.Staff;
+import com.school.erp.entity.hr.StaffPayrollDetails;
 import com.school.erp.exception.ResourceNotFoundException;
 import com.school.erp.repository.superadmin.SchoolRepository;
+import com.school.erp.repository.hr.StaffPayrollDetailsRepository;
 import com.school.erp.repository.hr.StaffRepository;
 import com.school.erp.repository.auth.UserRepository;
 import com.school.erp.security.AuthContextService;
@@ -42,6 +44,9 @@ public class StaffService {
     private final RoleSyncService roleSyncService;
     private final RoleRepository roleRepository;
     private final UserRoleMappingRepository userRoleMappingRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private StaffPayrollDetailsRepository staffPayrollDetailsRepository;
 
     private static final BCryptPasswordEncoder PASSWORD_ENCODER = new BCryptPasswordEncoder();
 
@@ -253,6 +258,14 @@ public class StaffService {
         staff.setUserId(userIdToUse);
         
         Staff savedStaff = staffRepository.save(staff);
+        if (staffPayrollDetailsRepository != null && request.salary() != null) {
+            StaffPayrollDetails details = staffPayrollDetailsRepository.findByStaffId(savedStaff.getId());
+            if (details != null) {
+                details.setBasicSalary(request.salary());
+                HrStaffService.recalculatePercentageComponents(details);
+                staffPayrollDetailsRepository.save(details);
+            }
+        }
         
         List<String> roles = List.of();
         if (savedStaff.getUserId() != null) {
@@ -304,6 +317,14 @@ public class StaffService {
                 .orElse(null);
                 
         Staff savedStaff = staffRepository.save(staff);
+        if (staffPayrollDetailsRepository != null && request.salary() != null) {
+            StaffPayrollDetails details = staffPayrollDetailsRepository.findByStaffId(savedStaff.getId());
+            if (details != null) {
+                details.setBasicSalary(request.salary());
+                HrStaffService.recalculatePercentageComponents(details);
+                staffPayrollDetailsRepository.save(details);
+            }
+        }
         List<String> roles = List.of();
         if (savedStaff.getUserId() != null) {
             roles = userRoleMappingRepository.findBySchoolIdAndUserIdAndIsActiveTrue(effectiveSchoolId, savedStaff.getUserId())

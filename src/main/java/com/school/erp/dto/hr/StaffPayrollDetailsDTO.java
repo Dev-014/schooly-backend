@@ -24,4 +24,12 @@ public class StaffPayrollDetailsDTO {
     private BigDecimal tds;
     private BigDecimal esic;
     private BigDecimal otherDeductions;
+    private String daType;
+    private BigDecimal daValue;
+    private String pfType;
+    private BigDecimal pfValue;
+    private String tdsType;
+    private BigDecimal tdsValue;
+    private String esicType;
+    private BigDecimal esicValue;
 }
