@@ -16,7 +16,9 @@ import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -34,6 +36,41 @@ class AcademicControllerTest {
 
     @MockitoBean
     private AcademicService academicService;
+
+    @Test
+    void appendSubjectsUsesNonReplacingOperation() throws Exception {
+        when(academicService.appendSubjectsToClass(any())).thenReturn(List.of());
+        mockMvc.perform(post("/api/v1/academics/class-subjects/append")
+                .contentType("application/json")
+                .content("{\"schoolId\":4,\"classId\":3,\"academicYearId\":2,\"subjects\":[{\"subjectId\":7,\"subjectType\":\"CO_CURRICULAR\"}]}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data").isEmpty());
+        verify(academicService).appendSubjectsToClass(any());
+        org.mockito.Mockito.verify(academicService, org.mockito.Mockito.never()).assignSubjectsToClass(any());
+    }
+
+    @Test
+    void sessionSearchPassesSchoolAndSearchTerm() throws Exception {
+        when(academicService.searchAcademicYears(4L, "2026")).thenReturn(List.of());
+        mockMvc.perform(get("/api/v1/academics/years").param("schoolId", "4").param("search", "2026"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        verify(academicService).searchAcademicYears(4L, "2026");
+    }
+
+    @Test
+    void classTeacherSearchPassesChosenSessionAndClass() throws Exception {
+        when(academicService.getClassTeacherAssignments(4L, 2L, 3L, 5L)).thenReturn(List.of());
+        mockMvc.perform(get("/api/v1/academics/class-teachers").param("schoolId", "4").param("academicYearId", "2").param("classId", "3").param("sectionId", "5"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        verify(academicService).getClassTeacherAssignments(4L, 2L, 3L, 5L);
+    }
+
+    @Test
+    void subjectSearchPassesFiltersToService() throws Exception {
+        when(academicService.getSubjects(4L, "10", "Physics")).thenReturn(List.of());
+        mockMvc.perform(get("/api/v1/academics/subjects").param("schoolId", "4").param("gradeLevel", "10").param("search", "Physics"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        verify(academicService).getSubjects(4L, "10", "Physics");
+    }
 
     @Test
     void getSubjectDirectory_ShouldReturnSubjectsList() throws Exception {

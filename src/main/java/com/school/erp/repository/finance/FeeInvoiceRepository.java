@@ -13,4 +13,8 @@ public interface FeeInvoiceRepository extends JpaRepository<FeeInvoice, Long> {
     List<FeeInvoice> findBySchoolIdAndStudentId(Long schoolId, Long studentId);
 
     Optional<FeeInvoice> findByIdAndSchoolId(Long id, Long schoolId);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.data.jpa.repository.Query("UPDATE FeeInvoice i SET i.feeStructure = null WHERE i.feeStructure.id = :feeStructureId")
+    void clearFeeStructureReference(@org.springframework.data.repository.query.Param("feeStructureId") Long feeStructureId);
 }

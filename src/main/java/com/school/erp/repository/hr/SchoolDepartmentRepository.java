@@ -9,4 +9,5 @@ import java.util.List;
 @Repository
 public interface SchoolDepartmentRepository extends JpaRepository<SchoolDepartment, Long> {
     List<SchoolDepartment> findBySchoolId(Long schoolId);
+    List<SchoolDepartment> findBySchoolIdAndIdIn(Long schoolId, java.util.Collection<Long> ids);
 }

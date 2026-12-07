@@ -53,6 +53,32 @@ public interface StudentRepository extends JpaRepository<Student, Long> {
             @org.springframework.data.repository.query.Param("classIds") List<Long> classIds,
             org.springframework.data.domain.Pageable pageable);
 
+    @EntityGraph(attributePaths = {"school", "schoolClass", "category", "house", "family"})
+    @org.springframework.data.jpa.repository.Query("SELECT s FROM Student s WHERE s.school.id = :schoolId AND " +
+           "(CAST(:classId AS Long) IS NULL OR s.schoolClass.id = :classId) AND (CAST(:sectionId AS Long) IS NULL OR s.sectionId = :sectionId) AND " +
+           "(:search = '' OR LOWER(COALESCE(s.firstName, '')) LIKE LOWER(CONCAT('%', :search, '%')) OR " +
+           "LOWER(COALESCE(s.lastName, '')) LIKE LOWER(CONCAT('%', :search, '%')) OR " +
+           "LOWER(COALESCE(s.name, '')) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(COALESCE(s.admissionNo, '')) LIKE LOWER(CONCAT('%', :search, '%'))) AND " +
+           "COALESCE((SELECT SUM(COALESCE(d.amount, 0) - COALESCE(d.paidAmount, 0) - COALESCE(d.discountAmount, 0)) FROM FeeDue d WHERE d.student.id = s.id AND d.school.id = :schoolId), 0) > 0")
+    org.springframework.data.domain.Page<Student> findStudentsWithBalance(
+            @org.springframework.data.repository.query.Param("schoolId") Long schoolId,
+            @org.springframework.data.repository.query.Param("search") String search,
+            @org.springframework.data.repository.query.Param("classId") Long classId,
+            @org.springframework.data.repository.query.Param("sectionId") Long sectionId,
+            org.springframework.data.domain.Pageable pageable);
+
+    @EntityGraph(attributePaths = {"school", "schoolClass", "category", "house", "family"})
+    @org.springframework.data.jpa.repository.Query("SELECT s FROM Student s WHERE s.school.id = :schoolId AND s.schoolClass.id IN :classIds AND " +
+           "(:search = '' OR LOWER(COALESCE(s.firstName, '')) LIKE LOWER(CONCAT('%', :search, '%')) OR " +
+           "LOWER(COALESCE(s.lastName, '')) LIKE LOWER(CONCAT('%', :search, '%')) OR " +
+           "LOWER(COALESCE(s.name, '')) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(COALESCE(s.admissionNo, '')) LIKE LOWER(CONCAT('%', :search, '%'))) AND " +
+           "COALESCE((SELECT SUM(COALESCE(d.amount, 0) - COALESCE(d.paidAmount, 0) - COALESCE(d.discountAmount, 0)) FROM FeeDue d WHERE d.student.id = s.id AND d.school.id = :schoolId), 0) > 0")
+    org.springframework.data.domain.Page<Student> findAssignedStudentsWithBalance(
+            @org.springframework.data.repository.query.Param("schoolId") Long schoolId,
+            @org.springframework.data.repository.query.Param("search") String search,
+            @org.springframework.data.repository.query.Param("classIds") List<Long> classIds,
+            org.springframework.data.domain.Pageable pageable);
+
     @EntityGraph(attributePaths = {"school", "schoolClass"})
     @org.springframework.data.jpa.repository.Query("SELECT s FROM Student s WHERE s.school.id = :schoolId AND " +
            "(:classId IS NULL OR s.schoolClass.id = :classId) AND " +

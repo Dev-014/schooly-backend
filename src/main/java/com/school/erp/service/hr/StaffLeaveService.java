@@ -204,9 +204,8 @@ public class StaffLeaveService {
                     schoolId,
                     NotificationType.LEAVE_REQUESTED,
                     NotificationPriority.HIGH,
-                    "Staff Leave Request: " + dto.getStaffName(),
-                    dto.getStaffName() + " applied for " + dto.getLeaveTypeName() + " (" + days + " day(s): "
-                            + saved.getStartDate() + " to " + saved.getEndDate() + ").",
+                    "Staff Leave",
+                    dto.getStaffName() + " applied for " + dto.getLeaveTypeName() + " (" + saved.getStartDate() + " to " + saved.getEndDate() + ").",
                     "/hr/leaves",
                     "Review Leave Request",
                     "STAFF_LEAVE",
@@ -417,9 +416,8 @@ public class StaffLeaveService {
                     saved.getStaff(),
                     NotificationType.LEAVE_STATUS_UPDATED,
                     NotificationPriority.HIGH,
-                    "Leave Request " + saved.getStatus(),
-                    "Your " + dto.getLeaveTypeName() + " request (" + saved.getStartDate() + " to " + saved.getEndDate()
-                            + ") has been " + saved.getStatus().toLowerCase() + ".",
+                    "Staff Leave",
+                    "Your " + dto.getLeaveTypeName() + " request has been " + saved.getStatus().toLowerCase() + ".",
                     "/hr/leaves",
                     "View Leave Status",
                     "STAFF_LEAVE",

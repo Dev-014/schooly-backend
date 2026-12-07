@@ -399,6 +399,7 @@ public class StudentService {
         student.setGuardianName(request.guardianName());
         student.setGuardianRelation(request.guardianRelation());
         student.setGuardianPhone(request.guardianPhone());
+        student.setAlternatePhone(request.alternatePhone());
         student.setGuardianEmail(request.guardianEmail());
         student.setGuardianOccupation(request.guardianOccupation());
 
@@ -477,6 +478,7 @@ public class StudentService {
                 student.getGuardianName(),
                 student.getGuardianRelation(),
                 student.getGuardianPhone(),
+                student.getAlternatePhone(),
                 student.getGuardianEmail(),
                 student.getGuardianOccupation(),
                 student.getCategory() != null ? student.getCategory().getId() : null,

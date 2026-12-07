@@ -27,6 +27,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -184,6 +185,10 @@ public class NotificationController {
             @RequestParam(required = false) Long schoolId
     ) {
         AuthenticatedUser user = authContextService.requireCurrentUser();
+        if (user.role() == com.school.erp.entity.auth.UserRole.STUDENT
+                || user.role() == com.school.erp.entity.auth.UserRole.PARENT) {
+            throw new AccessDeniedException("Students and parents cannot dispatch notifications.");
+        }
         Long resolvedSchoolId = authContextService.resolveSchoolId(schoolId);
 
         List<NotificationResponse> responses = notificationService.createNotification(request, resolvedSchoolId, user);

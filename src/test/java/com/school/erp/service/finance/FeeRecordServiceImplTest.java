@@ -73,6 +73,25 @@ class FeeRecordServiceImplTest {
         }
 
         @Test
+        void dueOnlySearchIsPagedWithinAssignedClasses() {
+                AuthenticatedUser teacher = new AuthenticatedUser(200L, 1L, UserRole.TEACHER);
+                when(authContextService.getCurrentUserOrNull()).thenReturn(teacher);
+                when(authorizationService.getEffectivePermissions(1L, 200L)).thenReturn(List.of(
+                                createRolePermission("fees.search_due_fees.view", "class")));
+                when(teacherFeeService.getAssignedClasses(1L)).thenReturn(List.of(
+                                new TeacherClassResponse(1L, 10L, "Class 10", 1L, "A")));
+                var page = PageRequest.of(1, 20);
+                when(studentRepository.findAssignedStudentsWithBalance(1L, "Asha", List.of(10L), page))
+                                .thenReturn(Page.empty(page));
+
+                var result = feeRecordService.getStudentFeeRecords(1L, null, null, "Asha", "DUE", page);
+
+                assertThat(result).isEmpty();
+                verify(studentRepository).findAssignedStudentsWithBalance(1L, "Asha", List.of(10L), page);
+                verify(studentRepository, never()).findStudentsWithBalance(any(), any(), any(), any(), any());
+        }
+
+        @Test
         void getStudentFeeRecords_WhenTeacherHasClassScope_RestrictsToAssignedClasses() {
                 AuthenticatedUser teacherUser = new AuthenticatedUser(200L, 1L, UserRole.TEACHER);
                 when(authContextService.getCurrentUserOrNull()).thenReturn(teacherUser);

@@ -91,6 +91,9 @@ public class Student {
     @Column(name = "guardian_phone")
     private String guardianPhone;
 
+    @Column(name = "alternate_phone")
+    private String alternatePhone;
+
     @Column(name = "guardian_email")
     private String guardianEmail;
 

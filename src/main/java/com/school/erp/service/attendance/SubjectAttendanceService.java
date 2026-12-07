@@ -59,6 +59,9 @@ public class SubjectAttendanceService {
     @Autowired(required = false)
     private NotificationService notificationService;
 
+    @Autowired(required = false)
+    private com.school.erp.repository.student.StudentParentRepository studentParentRepository;
+
     public SubjectAttendanceService(
             SubjectAttendanceRepository subjectAttendanceRepository,
             SchoolRepository schoolRepository,
@@ -85,10 +88,38 @@ public class SubjectAttendanceService {
         this.authContextService = authContextService;
     }
 
+    private Long resolvePersonalStudent(Long schoolId, Long requestedId, AuthenticatedUser user) {
+        if (user == null || (user.role() != UserRole.STUDENT && user.role() != UserRole.PARENT)) return requestedId;
+
+        List<Student> accessible;
+        if (user.role() == UserRole.STUDENT) {
+            accessible = studentRepository.findByUserId(user.userId());
+        } else {
+            if (studentParentRepository == null) throw new ForbiddenException("Student access is unavailable");
+            accessible = studentParentRepository.findByIdParentUserId(user.userId()).stream()
+                    .map(relation -> relation.getStudent())
+                    .filter(java.util.Objects::nonNull)
+                    .toList();
+        }
+        List<Student> schoolStudents = accessible.stream()
+                .filter(student -> student.getSchool() != null && schoolId.equals(student.getSchool().getId()))
+                .toList();
+        if (schoolStudents.isEmpty()) throw new ResourceNotFoundException("Student profile not found");
+        if (requestedId == null || (user.role() == UserRole.STUDENT && requestedId.equals(user.userId()))) {
+            return schoolStudents.get(0).getId();
+        }
+        return schoolStudents.stream().map(Student::getId).filter(requestedId::equals).findFirst()
+                .orElseThrow(() -> new ForbiddenException("You do not have access to this student's records"));
+    }
+
     public List<SubjectAttendanceResponse> getSubjectAttendanceByPeriod(
             Long schoolId, Long classId, Long sectionId, Long subjectId, LocalDate attendanceDate
     ) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
+        AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
+        if (currentUser != null && (currentUser.role() == UserRole.STUDENT || currentUser.role() == UserRole.PARENT)) {
+            throw new ForbiddenException("You do not have access to class attendance");
+        }
         List<SubjectAttendance> records = (sectionId != null)
                 ? subjectAttendanceRepository.findBySchoolIdAndSchoolClassIdAndSectionIdAndSubjectIdAndAttendanceDate(
                 effectiveSchoolId, classId, sectionId, subjectId, attendanceDate)
@@ -103,6 +134,11 @@ public class SubjectAttendanceService {
             Long schoolId, Long classId, Long sectionId, Long subjectId, LocalDate startDate, LocalDate endDate, Long studentId
     ) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
+        AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
+        if (currentUser != null && (currentUser.role() == UserRole.STUDENT || currentUser.role() == UserRole.PARENT)) {
+            if (classId != null || sectionId != null) throw new ForbiddenException("You do not have access to class attendance");
+            studentId = resolvePersonalStudent(effectiveSchoolId, studentId, currentUser);
+        }
         List<SubjectAttendance> records;
 
         if (studentId != null) {
@@ -128,7 +164,6 @@ public class SubjectAttendanceService {
                         effectiveSchoolId, classId, startDate, endDate);
             }
         } else {
-            AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
             Long resolvedStudentId = null;
             if (currentUser != null && currentUser.userId() != null) {
                 List<Student> students = studentRepository.findByUserId(currentUser.userId());
@@ -156,10 +191,10 @@ public class SubjectAttendanceService {
 
     public List<SubjectAttendanceResponse> getStudentSubjectAttendance(Long schoolId, Long studentId, Long subjectId) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
-        Long resolvedStudentId = studentId;
+        AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
+        Long resolvedStudentId = resolvePersonalStudent(effectiveSchoolId, studentId, currentUser);
 
         if (resolvedStudentId == null) {
-            AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
             if (currentUser != null && currentUser.userId() != null) {
                 List<Student> students = studentRepository.findByUserId(currentUser.userId());
                 if (!students.isEmpty()) {
@@ -184,10 +219,10 @@ public class SubjectAttendanceService {
 
     public List<StudentSubjectAttendanceSummaryDTO> getStudentSubjectSummary(Long schoolId, Long studentId) {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
-        Long resolvedStudentId = studentId;
+        AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
+        Long resolvedStudentId = resolvePersonalStudent(effectiveSchoolId, studentId, currentUser);
 
         if (resolvedStudentId == null) {
-            AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
             if (currentUser != null && currentUser.userId() != null) {
                 List<Student> students = studentRepository.findByUserId(currentUser.userId());
                 if (!students.isEmpty()) {
@@ -369,10 +404,10 @@ public class SubjectAttendanceService {
                 student,
                 type,
                 priority,
-                "Period Attendance Alert: " + subjectName,
-                "You were marked " + status.toLowerCase() + " for " + subjectName + " on " + saved.getAttendanceDate() + ".",
-                "Period Attendance Alert (" + subjectName + "): " + studentName,
-                studentName + " was marked " + status.toLowerCase() + " for " + subjectName + " on " + saved.getAttendanceDate() + ".",
+                "Attendance (" + subjectName + "): " + status,
+                "Marked " + status.toLowerCase() + " for " + subjectName + " on " + saved.getAttendanceDate() + ".",
+                "Attendance (" + subjectName + "): " + studentName,
+                studentName + " marked " + status.toLowerCase() + " for " + subjectName + " on " + saved.getAttendanceDate() + ".",
                 "/attendance",
                 "SUBJECT_ATTENDANCE",
                 saved.getId(),

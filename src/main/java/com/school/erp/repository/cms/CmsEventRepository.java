@@ -16,6 +16,8 @@ public interface CmsEventRepository extends JpaRepository<CmsEvent, Long> {
 
     @Query("SELECT e FROM CmsEvent e WHERE (:schoolId IS NULL OR e.schoolId = :schoolId) " +
            "AND (LOWER(e.title) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) " +
-           "OR LOWER(COALESCE(e.venue, '')) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%'))) ORDER BY e.id DESC")
+           "OR LOWER(COALESCE(e.venue, '')) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) " +
+           "OR LOWER(COALESCE(e.startDate, '')) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) " +
+           "OR LOWER(COALESCE(e.endDate, '')) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%'))) ORDER BY e.id DESC")
     List<CmsEvent> searchEvents(@Param("schoolId") Long schoolId, @Param("search") String search);
 }

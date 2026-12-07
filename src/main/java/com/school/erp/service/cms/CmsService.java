@@ -668,6 +668,8 @@ public class CmsService {
                 mediaItems = (resolvedSchoolId == null)
                         ? mediaRepository.findAllByOrderByIdDesc()
                         : mediaRepository.findBySchoolIdOrderByIdDesc(resolvedSchoolId);
+            } else if ("video".equalsIgnoreCase(normalizedType)) {
+                mediaItems = mediaRepository.searchMedia(resolvedSchoolId, "", normalizedType);
             } else {
                 mediaItems = (resolvedSchoolId == null)
                         ? mediaRepository.findByFileTypeIgnoreCaseOrderByIdDesc(normalizedType)

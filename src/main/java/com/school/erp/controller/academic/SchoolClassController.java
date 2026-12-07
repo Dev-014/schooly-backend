@@ -22,9 +22,9 @@ public class SchoolClassController {
     }
 
     @GetMapping
-    public ResponseEntity<ApiResponse<List<SchoolClassResponse>>> getAllClasses(@RequestParam(required = false) Long schoolId) {
+    public ResponseEntity<ApiResponse<List<SchoolClassResponse>>> getAllClasses(@RequestParam(required = false) Long schoolId, @RequestParam(required = false) String search) {
         return ResponseEntity.ok(ApiResponse.success(
-                schoolClassService.getAllClasses(schoolId),
+                search == null || search.isBlank() ? schoolClassService.getAllClasses(schoolId) : schoolClassService.searchClasses(schoolId, search),
                 "Classes fetched successfully"
         ));
     }

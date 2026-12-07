@@ -10,4 +10,6 @@ import java.util.List;
 public interface FeeStructureRepository extends JpaRepository<FeeStructure, Long> {
     List<FeeStructure> findBySchoolId(Long schoolId);
     List<FeeStructure> findBySchoolIdAndAcademicYearId(Long schoolId, Long academicYearId);
+    List<FeeStructure> findBySchoolIdAndNameContainingIgnoreCase(Long schoolId, String name);
+    List<FeeStructure> findBySchoolIdAndAcademicYearIdAndNameContainingIgnoreCase(Long schoolId, Long academicYearId, String name);
 }

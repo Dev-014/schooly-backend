@@ -9,6 +9,7 @@ import java.util.Optional;
 public interface SchoolClassRepository extends JpaRepository<SchoolClass, Long> {
 
     List<SchoolClass> findBySchoolId(Long schoolId);
+    List<SchoolClass> findBySchoolIdAndNameContainingIgnoreCase(Long schoolId, String name);
 
     Optional<SchoolClass> findByIdAndSchoolId(Long id, Long schoolId);
 }

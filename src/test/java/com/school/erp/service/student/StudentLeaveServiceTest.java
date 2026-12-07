@@ -127,6 +127,43 @@ class StudentLeaveServiceTest {
     }
 
     @Test
+    void classLeaveLookupUsesRequestedSectionAndOverlappingDates() {
+        LocalDate start = LocalDate.of(2026, 11, 1);
+        LocalDate end = LocalDate.of(2026, 11, 30);
+        when(authContextService.resolveSchoolId(1L)).thenReturn(1L);
+        when(leaveRepository.findBySchoolIdAndStudentSchoolClassIdAndStudentSectionIdAndFromDateLessThanEqualAndToDateGreaterThanEqual(1L, 10L, 1L, end, start)).thenReturn(List.of(leave10));
+
+        assertEquals(1, leaveService.getAllLeaves(1L, null, 10L, 1L, start, end).size());
+        verify(leaveRepository, never()).findBySchoolId(1L);
+    }
+
+    @Test
+    void parentCannotReadAnotherStudentsLeavesOrClassLeaves() {
+        when(authContextService.resolveSchoolId(1L)).thenReturn(1L);
+        when(authContextService.getCurrentUserOrNull()).thenReturn(new AuthenticatedUser(50L, 1L, UserRole.PARENT));
+        StudentParent relation = new StudentParent();
+        relation.setStudent(student10);
+        when(studentParentRepository.findByIdParentUserId(50L)).thenReturn(List.of(relation));
+
+        assertThrows(ForbiddenException.class, () -> leaveService.getAllLeaves(1L, 107L));
+        assertThrows(ForbiddenException.class, () -> leaveService.getAllLeaves(1L, null, 10L, null, LocalDate.now(), LocalDate.now()));
+        verifyNoInteractions(leaveRepository);
+    }
+
+    @Test
+    void parentUnfilteredRequestReturnsOnlyLinkedChildLeaves() {
+        when(authContextService.resolveSchoolId(1L)).thenReturn(1L);
+        when(authContextService.getCurrentUserOrNull()).thenReturn(new AuthenticatedUser(50L, 1L, UserRole.PARENT));
+        StudentParent relation = new StudentParent();
+        relation.setStudent(student10);
+        when(studentParentRepository.findByIdParentUserId(50L)).thenReturn(List.of(relation));
+        when(leaveRepository.findBySchoolIdAndStudentId(1L, 100L)).thenReturn(List.of(leave10));
+
+        assertEquals(1, leaveService.getAllLeaves(1L, null).size());
+        verify(leaveRepository, never()).findBySchoolId(1L);
+    }
+
+    @Test
     void getAllLeaves_asTeacher_filtersLeavesByAssignedClass() {
         AuthenticatedUser teacherUser = new AuthenticatedUser(50L, 1L, UserRole.TEACHER);
         when(authContextService.resolveSchoolId(1L)).thenReturn(1L);

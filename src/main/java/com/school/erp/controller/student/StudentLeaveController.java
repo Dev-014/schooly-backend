@@ -11,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.time.LocalDate;
 
 @RestController
 @RequestMapping("/api/student-leaves")
@@ -25,9 +26,16 @@ public class StudentLeaveController {
     @GetMapping
     public ResponseEntity<ApiResponse<List<StudentLeaveResponse>>> getAllLeaves(
             @RequestParam(required = false) Long schoolId,
-            @RequestParam(required = false) Long studentId
+            @RequestParam(required = false) Long studentId,
+            @RequestParam(required = false) Long classId,
+            @RequestParam(required = false) Long sectionId,
+            @RequestParam(required = false) LocalDate startDate,
+            @RequestParam(required = false) LocalDate endDate
     ) {
-        return ResponseEntity.ok(ApiResponse.success(leaveService.getAllLeaves(schoolId, studentId), "Student leaves retrieved successfully"));
+        var leaves = classId == null && sectionId == null && startDate == null && endDate == null
+                ? leaveService.getAllLeaves(schoolId, studentId)
+                : leaveService.getAllLeaves(schoolId, studentId, classId, sectionId, startDate, endDate);
+        return ResponseEntity.ok(ApiResponse.success(leaves, "Student leaves retrieved successfully"));
     }
 
     @PostMapping

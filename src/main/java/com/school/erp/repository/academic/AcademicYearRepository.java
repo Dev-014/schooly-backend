@@ -10,5 +10,6 @@ import java.util.Optional;
 @Repository
 public interface AcademicYearRepository extends JpaRepository<AcademicYear, Long> {
     List<AcademicYear> findBySchoolId(Long schoolId);
+    List<AcademicYear> findBySchoolIdAndNameContainingIgnoreCaseOrSchoolIdAndDisplayNameContainingIgnoreCase(Long schoolId, String name, Long sameSchoolId, String displayName);
     Optional<AcademicYear> findByIdAndSchoolId(Long id, Long schoolId);
 }

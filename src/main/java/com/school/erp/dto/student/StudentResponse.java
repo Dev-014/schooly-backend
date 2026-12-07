@@ -29,6 +29,7 @@ public record StudentResponse(
         String guardianName,
         String guardianRelation,
         String guardianPhone,
+        String alternatePhone,
         String guardianEmail,
         String guardianOccupation,
         Long categoryId,
@@ -48,7 +49,7 @@ public record StudentResponse(
         this(id, userId, name, admissionNo, rollNumber, status, admissionDate, schoolId,
                 classId, className, sectionId, null, academicYearId, firstName, lastName,
                 gender, dateOfBirth, bloodGroup, religion, nationality, previousSchool,
-                address, photoUrl, guardianName, guardianRelation, guardianPhone,
+                address, photoUrl, guardianName, guardianRelation, guardianPhone, null,
                 guardianEmail, guardianOccupation, categoryId, houseId, familyId);
     }
 }

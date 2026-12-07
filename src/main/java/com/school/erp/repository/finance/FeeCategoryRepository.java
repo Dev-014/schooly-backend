@@ -9,4 +9,5 @@ import java.util.List;
 @Repository
 public interface FeeCategoryRepository extends JpaRepository<FeeCategory, Long> {
     List<FeeCategory> findBySchoolId(Long schoolId);
+    List<FeeCategory> findBySchoolIdAndNameContainingIgnoreCase(Long schoolId, String name);
 }

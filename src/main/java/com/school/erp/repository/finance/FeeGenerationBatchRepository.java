@@ -6,4 +6,5 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface FeeGenerationBatchRepository extends JpaRepository<FeeGenerationBatch, Long> {
+    void deleteByFeeStructureId(Long feeStructureId);
 }

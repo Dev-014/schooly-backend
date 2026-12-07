@@ -188,6 +188,9 @@ class NotificationControllerTest {
 
         @Test
         void createNotification_DispatchesSuccessfully() throws Exception {
+                AuthenticatedUser adminUser = new AuthenticatedUser(1L, 1L, UserRole.ADMIN);
+                when(authContextService.requireCurrentUser()).thenReturn(adminUser);
+
                 CreateNotificationRequest request = new CreateNotificationRequest(
                                 7L,
                                 "PARENT",
@@ -202,7 +205,7 @@ class NotificationControllerTest {
                                 1L,
                                 Map.of());
 
-                when(notificationService.createNotification(any(), eq(1L), eq(mockUser)))
+                when(notificationService.createNotification(any(), eq(1L), eq(adminUser)))
                                 .thenReturn(List.of(mockNotificationResponse));
 
                 mockMvc.perform(post("/api/notifications")
@@ -211,5 +214,27 @@ class NotificationControllerTest {
                                 .andExpect(status().isCreated())
                                 .andExpect(jsonPath("$.status").value("success"))
                                 .andExpect(jsonPath("$.data[0].id").value(1));
+        }
+
+        @Test
+        void createNotification_AsParent_ReturnsForbidden() throws Exception {
+                CreateNotificationRequest request = new CreateNotificationRequest(
+                                7L,
+                                "ADMIN",
+                                "Spoofed Alert",
+                                "Unauthorized broadcast",
+                                NotificationType.CIRCULAR_ANNOUNCEMENT,
+                                NotificationCategory.COMMUNICATION,
+                                NotificationPriority.HIGH,
+                                "/app/communication-hub",
+                                "NAVIGATE",
+                                null,
+                                null,
+                                Map.of());
+
+                mockMvc.perform(post("/api/notifications")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(request)))
+                                .andExpect(status().isForbidden());
         }
 }
