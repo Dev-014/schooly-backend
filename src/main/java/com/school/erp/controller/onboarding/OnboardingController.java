@@ -86,8 +86,14 @@ public class OnboardingController {
     @PostMapping("/subscription/verify")
     public ResponseEntity<ApiResponse<com.school.erp.dto.payment.GatewayVerificationResponse>> verifySubscriptionPayment(
             @Valid @RequestBody com.school.erp.dto.superadmin.SubscriptionPaymentVerifyRequest request) {
+        com.school.erp.dto.payment.GatewayVerificationResponse result = subscriptionService.verifySubscriptionPayment(request);
+        if (!result.verified()) {
+            return ResponseEntity.badRequest().body(
+                    ApiResponse.error(result.message() != null ? result.message() : "Subscription payment signature verification failed")
+            );
+        }
         return ResponseEntity.ok(ApiResponse.success(
-                subscriptionService.verifySubscriptionPayment(request),
+                result,
                 "Subscription payment verified successfully"
         ));
     }
