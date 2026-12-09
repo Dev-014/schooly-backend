@@ -10,11 +10,13 @@ School administrators can open **Settings → Payment Settings** and save the Ke
 
 V204 installs the View Payment Settings and Manage Payment Settings permissions and grants both to the built-in School Admin role. Existing sessions must sign out and sign back in to load the new grants. A school can see Payment Settings before it connects Razorpay. For a custom role, grant View Payment Settings to display the page or Manage Payment Settings to allow editing.
 
-## Manmandir import
+## Man Mandir's existing Razorpay account
 
-Manmandir and Schooly can initially share a Razorpay merchant. Both verifiers require the order stored for their own payment flow before they accept a capture. Use rotated API credentials and retain the same approved merchant and settlement destination. Set `SCHOOLY_BYOG_IMPORT_ENABLED=true`, `SCHOOLY_BYOG_IMPORT_SCHOOL_ID` and `SCHOOLY_BYOG_IMPORT_SCHOOL_CODE` from the verified Manmandir school record. In the currently configured Schooly database that record is Man Mandir, ID `1000`, code `man`. Confirm those values against the target database before enabling the importer. Provide a fresh `SCHOOLY_BYOG_IMPORT_WEBHOOK_SECRET` for its dedicated webhook. The importer checks the ID and code together, validates the platform API credentials with a read-only Razorpay request, and stages the school connection. It never overwrites an existing connection for that environment. Turn off the import flag after the first successful start.
+V205 maps the existing Man Mandir school record (ID `1000`, code `man`) to Schooly's platform merchant in Live mode. The migration preserves any Live connection the school already configured. The mapping references the server's existing `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET`. It stores no copy of them and uses the existing `/api/v1/webhooks/razorpay` endpoint. The platform must have sandbox mode off, auto-capture on, and deliver `payment.captured` events. Test deployments use their own school connections.
 
-Keep the platform webhook configured separately for pre-cutover payments. Keep a retired school webhook URL and valid merchant API access until pending orders under that credential have reconciled. Coordinate rotation with the merchant so old pending orders can be processed before revoking the old API key. Never set import variables in source control or share their secret values in issue reports.
+Both verifiers match the stored order for their own payment flow. For Man Mandir fee payments, the webhook also confirms the capture with the Razorpay API. Keep the platform configuration on the same merchant while its orders remain pending. A school administrator can replace the mapping with their own merchant using the ordinary connection flow or disconnect it.
+
+For other schools that need to import the platform API credentials into encrypted storage, the opt-in importer checks the school ID and code together and stages new credentials without overwriting existing records. See the `SCHOOLY_BYOG_IMPORT_*` variables in `.env.example`. A school-owned connection requires its own webhook secret and preserves its retired webhook and valid credentials until outstanding payments settle.
 
 ## Cutover checks
 

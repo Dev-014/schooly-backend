@@ -7,6 +7,7 @@ import com.school.erp.exception.ForbiddenException;
 import org.json.JSONObject;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,8 +27,9 @@ public class SchoolGatewayService {
     private final JdbcTemplate jdbc;
     private final GatewaySecretCipher cipher;
     private final String mode;
+    private final Environment environment;
 
-    public SchoolGatewayService(JdbcTemplate jdbc, GatewaySecretCipher cipher,
+    public SchoolGatewayService(JdbcTemplate jdbc, GatewaySecretCipher cipher, Environment environment,
                                 @Value("${app.payment.byog.mode:LIVE}") String mode) {
         if (!List.of("LIVE", "TEST").contains(mode)) {
             throw new IllegalArgumentException("School gateway mode must be LIVE or TEST");
@@ -35,11 +37,16 @@ public class SchoolGatewayService {
         this.jdbc = jdbc;
         this.cipher = cipher;
         this.mode = mode;
+        this.environment = environment;
     }
 
     public record Details(String schoolName, String mode, String activeKey, String pendingKey, String webhookPath) {}
 
-    public record Credential(UUID id, long schoolId, String keyId, String apiSecret, String webhookSecret, String status) {
+    public record Credential(UUID id, long schoolId, String keyId, String apiSecret, String webhookSecret, String status, boolean platformManaged) {
+        public Credential(UUID id, long schoolId, String keyId, String apiSecret, String webhookSecret, String status) {
+            this(id, schoolId, keyId, apiSecret, webhookSecret, status, false);
+        }
+
         @Override
         public String toString() {
             return "Razorpay credential " + id;
@@ -49,10 +56,16 @@ public class SchoolGatewayService {
     public Details details(long schoolId) {
         String name = jdbc.queryForObject("select name from schools where id = ?", String.class, schoolId);
         var active = current(schoolId, "ACTIVE");
+        if (active != null && active.platformManaged() && !platformAvailable()) active = null;
         var pending = current(schoolId, "PENDING");
         var setup = pending != null ? pending : active;
         return new Details(name, mode, mask(active), mask(pending),
-                setup == null ? null : "/api/v1/webhooks/razorpay/schools/" + setup.id());
+                webhookPath(setup));
+    }
+
+    private String webhookPath(Credential credential) {
+        if (credential == null) return null;
+        return credential.platformManaged() ? "/api/v1/webhooks/razorpay" : "/api/v1/webhooks/razorpay/schools/" + credential.id();
     }
 
     private String mask(Credential credential) {
@@ -115,14 +128,17 @@ public class SchoolGatewayService {
     public Credential active(long schoolId) {
         jdbc.queryForObject("select id from schools where id = ? for share", Long.class, schoolId);
         Credential credential = current(schoolId, "ACTIVE");
-        if (credential == null) {
+        if (credential == null || (credential.platformManaged() && !platformAvailable())) {
             throw new BadRequestException("Online payments are unavailable for this school. Use an offline payment method.");
         }
         return credential;
     }
 
     private Credential current(long schoolId, String status) {
-        return find("school_id = ? and mode = ? and status = ?", schoolId, mode, status);
+        return find("""
+                school_id = ? AND mode = ? AND
+                    CASE WHEN status = 'PLATFORM' THEN 'ACTIVE' ELSE status END = ?
+                """, schoolId, mode, status);
     }
 
     public Credential byId(UUID id) {
@@ -134,8 +150,41 @@ public class SchoolGatewayService {
     private Credential find(String condition, Object... args) {
         return jdbc.query("select * from school_gateway_credential where provider = 'RAZORPAY' and " + condition,
                 (rs, row) -> new Credential(rs.getObject("id", UUID.class), rs.getLong("school_id"),
-                        rs.getString("key_id"), rs.getString("api_secret"), rs.getString("webhook_secret"),
-                        rs.getString("status")), args).stream().findFirst().orElse(null);
+                        rs.getBoolean("platform_managed") ? platformKeyId() : rs.getString("key_id"),
+                        rs.getString("api_secret"), rs.getString("webhook_secret"),
+                        rs.getString("status"), rs.getBoolean("platform_managed")), args).stream().findFirst().orElse(null);
+    }
+
+    public List<UUID> platformCredentialsForOrder(String orderId) {
+        return jdbc.queryForList("""
+                SELECT credential.id FROM school_gateway_credential credential
+                JOIN fee_payment payment ON payment.gateway_credential_id = credential.id
+                    AND payment.school_id = credential.school_id
+                WHERE credential.platform_managed AND payment.gateway_order_id = ?
+                """, UUID.class, orderId);
+    }
+
+    private String platformKeyId() {
+        return environment.getProperty("app.payment.razorpay.key-id", "");
+    }
+
+    private String platformApiSecret() {
+        return environment.getProperty("app.payment.razorpay.key-secret", "");
+    }
+
+    private boolean platformAvailable() {
+        String webhookSecret = environment.getProperty("app.payment.razorpay.webhook-secret", "");
+        return !environment.getProperty("app.payment.gateway.sandbox-mode", Boolean.class, true)
+                && platformKeyId().matches("rzp_live_[A-Za-z0-9]{4,80}")
+                && !platformKeyId().contains("placeholder")
+                && !platformApiSecret().isBlank() && !"placeholder_secret".equals(platformApiSecret())
+                && !webhookSecret.isBlank() && !"placeholder_webhook_secret".equals(webhookSecret);
+    }
+
+    private String apiSecret(Credential credential) {
+        if (!credential.platformManaged()) return cipher.decrypt(credential.apiSecret(), credential.id() + ":api");
+        if (!platformAvailable()) throw new IllegalStateException("The live platform Razorpay account is unavailable");
+        return platformApiSecret();
     }
 
     public String createOrder(Credential credential, long amount, String receipt) {
@@ -148,7 +197,7 @@ public class SchoolGatewayService {
     }
 
     private RazorpayClient client(Credential credential) throws RazorpayException {
-        return new RazorpayClient(credential.keyId(), cipher.decrypt(credential.apiSecret(), credential.id() + ":api"));
+        return new RazorpayClient(credential.keyId(), apiSecret(credential));
     }
 
     public JSONObject fetchPayment(Credential credential, String paymentId) {
@@ -162,11 +211,11 @@ public class SchoolGatewayService {
 
     public boolean verifyCheckout(Credential credential, String orderId, String paymentId, String signature) {
         return matches((orderId + "|" + paymentId).getBytes(StandardCharsets.UTF_8), signature,
-                cipher.decrypt(credential.apiSecret(), credential.id() + ":api"));
+                apiSecret(credential));
     }
 
     public boolean verifyWebhook(Credential credential, byte[] payload, String signature) {
-        return matches(payload, signature, cipher.decrypt(credential.webhookSecret(), credential.id() + ":webhook"));
+        return !credential.platformManaged() && matches(payload, signature, cipher.decrypt(credential.webhookSecret(), credential.id() + ":webhook"));
     }
 
     static boolean matches(byte[] payload, String signature, String secret) {

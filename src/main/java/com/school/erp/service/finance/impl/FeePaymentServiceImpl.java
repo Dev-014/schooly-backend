@@ -451,7 +451,11 @@ public class FeePaymentServiceImpl implements FeePaymentService {
         }
         JSONObject captured = capturedEntity(new JSONObject(payload));
         if (captured == null) return;
-        paymentRepository.findByGatewayOrderIdAndGatewayCredentialIdIsNull(captured.optString("order_id"))
+        String orderId = captured.optString("order_id");
+        for (UUID credentialId : schoolGateway.platformCredentialsForOrder(orderId)) {
+            settleSchoolWebhook(schoolGateway.byId(credentialId), captured);
+        }
+        paymentRepository.findByGatewayOrderIdAndGatewayCredentialIdIsNull(orderId)
                 .ifPresent(payment -> {
                     String paymentId = captured.optString("id");
                     checkCaptured(payment, paymentId, captured);
@@ -476,7 +480,11 @@ public class FeePaymentServiceImpl implements FeePaymentService {
             }
             schoolGateway.activate(credential);
         }
-        paymentRepository.findByGatewayOrderIdAndGatewayCredentialId(captured.optString("order_id"), credentialId)
+        settleSchoolWebhook(credential, captured);
+    }
+
+    private void settleSchoolWebhook(SchoolGatewayService.Credential credential, JSONObject captured) {
+        paymentRepository.findByGatewayOrderIdAndGatewayCredentialId(captured.optString("order_id"), credential.id())
                 .ifPresent(payment -> {
                     if (credential.schoolId() != payment.getSchool().getId()) {
                         throw new ForbiddenException("Payment does not match this school");

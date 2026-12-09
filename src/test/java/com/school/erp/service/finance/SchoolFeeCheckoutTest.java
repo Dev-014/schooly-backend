@@ -42,11 +42,12 @@ class SchoolFeeCheckoutTest {
     private final StudentRepository students = mock(StudentRepository.class);
     private final FeeDueRepository dues = mock(FeeDueRepository.class);
     private final SchoolGatewayService gateways = mock(SchoolGatewayService.class);
+    private final RazorpayGatewayService platform = mock(RazorpayGatewayService.class);
     private final FeePaymentAllocationRepository allocations = mock(FeePaymentAllocationRepository.class);
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
 
     private final FeePaymentServiceImpl checkout = new FeePaymentServiceImpl(payments, dues, allocations,
-            students, mock(SchoolRepository.class), null, null, mock(GatewayTransactionLogRepository.class), null);
+            students, mock(SchoolRepository.class), null, null, mock(GatewayTransactionLogRepository.class), platform);
 
     SchoolFeeCheckoutTest() {
         ReflectionTestUtils.setField(checkout, "schoolGateway", gateways);
@@ -159,6 +160,45 @@ class SchoolFeeCheckoutTest {
         assertThat(result.status()).isEqualTo("PENDING");
         assertThat(result.verificationStatus()).isEqualTo("PENDING_VERIFICATION");
         verifyNoInteractions(allocations);
+    }
+
+    @Test
+    void sharedWebhookSettlesOnlyTheMappedSchoolOrderAndConfirmsItAtRazorpay() {
+        var credential = new SchoolGatewayService.Credential(UUID.randomUUID(), 1000, "rzp_live_fixture",
+                null, null, "ACTIVE", true);
+        var student = student(1000L);
+        var payment = new Payment();
+        payment.setId(110L);
+        payment.setStudent(student);
+        payment.setSchool(student.getSchool());
+        payment.setStatus("PENDING");
+        payment.setGatewayCredentialId(credential.id());
+        payment.setGatewayOrderId("order_fee");
+        payment.setAmount(BigDecimal.valueOf(19));
+        payment.setUnallocatedAmount(payment.getAmount());
+        payment.setCurrency("INR");
+        String signature = "a".repeat(64);
+        String feeEvent = new String(captured("order_fee", "pay_fee"), StandardCharsets.UTF_8);
+        String subscriptionEvent = new String(captured("order_subscription", "pay_sub"), StandardCharsets.UTF_8);
+
+        when(platform.verifyWebhookSignature(anyString(), eq(signature))).thenReturn(true);
+        when(gateways.platformCredentialsForOrder("order_fee")).thenReturn(List.of(credential.id()));
+        when(gateways.byId(credential.id())).thenReturn(credential);
+        when(payments.findByGatewayOrderIdAndGatewayCredentialId("order_fee", credential.id())).thenReturn(Optional.of(payment));
+        when(gateways.fetchPayment(credential, "pay_fee")).thenReturn(new JSONObject()
+                .put("status", "captured").put("id", "pay_fee").put("order_id", "order_fee")
+                .put("amount", 1900).put("currency", "INR"));
+        when(jdbc.queryForList(contains("fee_payment_selected_due"), eq(Long.class), eq(110L))).thenReturn(List.of(1000L));
+        when(dues.lockByIds(List.of(1000L))).thenReturn(List.of(due(1000L)));
+
+        checkout.processWebhookEvent(subscriptionEvent, signature);
+        assertThat(payment.getStatus()).isEqualTo("PENDING");
+        checkout.processWebhookEvent(feeEvent, signature);
+        checkout.processWebhookEvent(feeEvent, signature);
+
+        assertThat(payment.getStatus()).isEqualTo("SUCCESS");
+        verify(gateways, times(1)).fetchPayment(credential, "pay_fee");
+        verify(allocations, times(1)).save(any());
     }
 
     private byte[] captured(String orderId, String paymentId) {
