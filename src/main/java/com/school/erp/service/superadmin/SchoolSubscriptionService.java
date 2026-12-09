@@ -118,15 +118,16 @@ public class SchoolSubscriptionService {
         SchoolSubscription sub = subscriptionRepository.findFirstBySchoolIdAndStatusOrderByIdDesc(request.schoolId(), "PENDING")
                 .orElseThrow(() -> new RuntimeException("No pending subscription found for school " + request.schoolId()));
 
-        boolean isValid = razorpayGatewayService.verifySignature(
-                request.razorpayOrderId(),
-                request.razorpayPaymentId(),
-                request.razorpaySignature()
-        );
+        boolean isValid = sub.getGatewayOrderId() != null && sub.getGatewayOrderId().equals(request.razorpayOrderId())
+                && razorpayGatewayService.verifySignature(sub.getGatewayOrderId(),
+                        request.razorpayPaymentId(), request.razorpaySignature())
+                && razorpayGatewayService.isCapturedPlatformPayment(sub.getGatewayOrderId(),
+                        request.razorpayPaymentId(), sub.getTotalAmount());
 
         if (!isValid) {
             log.error("Subscription payment signature verification failed for school {}", request.schoolId());
-            return new GatewayVerificationResponse(false, sub.getId(), "SUB-" + sub.getId(), "FAILED", sub.getTotalAmount(), "Payment signature verification failed");
+            return new GatewayVerificationResponse(false, sub.getId(), "SUB-" + sub.getId(), "PENDING",
+                    sub.getTotalAmount(), "Razorpay has not confirmed the subscription payment.");
         }
 
         // Deactivate previous active subscriptions if any

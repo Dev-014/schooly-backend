@@ -29,6 +29,7 @@ public class RoleManagementService {
     private final UserRoleMappingRepository userRoleMappingRepository;
     private final com.school.erp.repository.superadmin.SchoolModuleAccessRepository moduleAccessRepository;
     private final PlatformModuleRepository platformModuleRepository;
+    private final AuthorizationService authorizationService;
 
     @Transactional(readOnly = true)
     public List<RoleDto> getRoles(Long schoolId) {
@@ -174,12 +175,13 @@ public class RoleManagementService {
         }
 
         List<RolePermission> currentPerms = rolePermissionRepository.findBySchoolIdAndRoleId(schoolId, roleId);
-        rolePermissionRepository.deleteAll(currentPerms);
 
         Set<String> grantedKeys = request.getPermissions().stream()
                 .filter(UpdateRolePermissionsRequest.PermissionUpdateDto::isGranted)
                 .map(UpdateRolePermissionsRequest.PermissionUpdateDto::getPermissionKey)
                 .collect(Collectors.toSet());
+        requirePaymentPermissionDelegation(schoolId, currentPerms, grantedKeys);
+        rolePermissionRepository.deleteAll(currentPerms);
         java.util.Map<String, PermissionDefinition> defsByKey = grantedKeys.isEmpty()
                 ? java.util.Collections.emptyMap()
                 : permissionDefinitionRepository.findByPermissionKeyIn(grantedKeys).stream()
@@ -209,6 +211,22 @@ public class RoleManagementService {
         rolePermissionRepository.saveAll(newPerms);
     }
     
+    private void requirePaymentPermissionDelegation(Long schoolId, List<RolePermission> current, Set<String> requested) {
+        Set<String> paymentPermissions = Set.of(com.school.erp.service.finance.SchoolGatewayService.VIEW,
+                com.school.erp.service.finance.SchoolGatewayService.MANAGE);
+        Set<String> existing = current.stream().map(permission -> permission.getPermission().getPermissionKey())
+                .filter(paymentPermissions::contains).collect(Collectors.toSet());
+        Set<String> next = requested.stream().filter(paymentPermissions::contains).collect(Collectors.toSet());
+        if (existing.equals(next)) return;
+        var actor = com.school.erp.security.AuthContextHolder.get();
+        if (actor == null || !schoolId.equals(actor.schoolId())
+                || (actor.role() != com.school.erp.entity.auth.UserRole.SUPER_ADMIN
+                    && !authorizationService.hasPermission(schoolId, actor.userId(),
+                            com.school.erp.service.finance.SchoolGatewayService.MANAGE))) {
+            throw new com.school.erp.exception.ForbiddenException("Manage Payment Settings is required to delegate these permissions");
+        }
+    }
+
     @Transactional
     @org.springframework.cache.annotation.Caching(evict = {
         @org.springframework.cache.annotation.CacheEvict(value = com.school.erp.config.CacheConfig.CACHE_USER_PERMISSIONS, allEntries = true),

@@ -20,4 +20,6 @@ public interface FeePaymentService {
 
     // Unified Webhook Processing
     void processWebhookEvent(String payload, String signature);
+
+    void processSchoolWebhook(java.util.UUID credentialId, byte[] payload, String signature);
 }

@@ -6,7 +6,14 @@ import com.school.erp.entity.finance.FeeDue;
 import com.school.erp.entity.finance.FeePaymentAllocation;
 import com.school.erp.entity.finance.GatewayTransactionLog;
 import com.school.erp.entity.finance.Payment;
-import com.school.erp.entity.finance.SchoolAccount;
+import com.school.erp.entity.auth.UserRole;
+import com.school.erp.exception.BadRequestException;
+import com.school.erp.exception.ForbiddenException;
+import com.school.erp.security.AuthContextHolder;
+import com.school.erp.service.finance.SchoolGatewayService;
+import com.school.erp.service.auth.AuthorizationService;
+import org.springframework.jdbc.core.JdbcTemplate;
+import java.nio.charset.StandardCharsets;
 import com.school.erp.entity.notification.NotificationPriority;
 import com.school.erp.entity.notification.NotificationType;
 import com.school.erp.entity.student.Student;
@@ -47,7 +54,14 @@ public class FeePaymentServiceImpl implements FeePaymentService {
     private final StudentRepository studentRepository;
     private final SchoolRepository schoolRepository;
     private final SectionRepository sectionRepository;
-    private final SchoolAccountRepository schoolAccountRepository;
+    @Autowired
+    private SchoolGatewayService schoolGateway;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Autowired
+    private AuthorizationService authorizationService;
     private final GatewayTransactionLogRepository gatewayTransactionLogRepository;
     private final RazorpayGatewayService razorpayGatewayService;
 
@@ -83,7 +97,6 @@ public class FeePaymentServiceImpl implements FeePaymentService {
         this.studentRepository = studentRepository;
         this.schoolRepository = schoolRepository;
         this.sectionRepository = sectionRepository;
-        this.schoolAccountRepository = schoolAccountRepository;
         this.gatewayTransactionLogRepository = gatewayTransactionLogRepository;
         this.razorpayGatewayService = razorpayGatewayService;
     }
@@ -105,8 +118,12 @@ public class FeePaymentServiceImpl implements FeePaymentService {
         Student student = studentRepository.findById(request.getStudentId())
                 .orElseThrow(() -> new RuntimeException("Student not found"));
 
+        if (student.getSchool() == null || !school.getId().equals(student.getSchool().getId())) {
+            throw new ForbiddenException("Student is unavailable in this school");
+        }
+
         if (request.getFeeDueIds() != null && !request.getFeeDueIds().isEmpty()) {
-            List<FeeDue> dues = feeDueRepository.findAllById(request.getFeeDueIds());
+            List<FeeDue> dues = feeDueRepository.lockByIds(request.getFeeDueIds());
             for (FeeDue due : dues) {
                 if (due.getStudent() != null && !due.getStudent().getId().equals(student.getId())) {
                     throw new com.school.erp.exception.BadRequestException("Fee due with id " + due.getId() + " does not belong to the selected student");
@@ -135,141 +152,149 @@ public class FeePaymentServiceImpl implements FeePaymentService {
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
-    // Track A: Online Gateway Order Creation (Razorpay Route)
+    // School-owned Razorpay checkout
     // ─────────────────────────────────────────────────────────────────────────────
     @Override
     public GatewayOrderResponse createOnlineOrder(GatewayOrderCreateRequest request) {
-        Long schoolId = request.schoolId();
         Student student = studentRepository.findById(request.studentId())
-                .orElseThrow(() -> new RuntimeException("Student not found with ID: " + request.studentId()));
-
-        if (schoolId == null && student.getSchool() != null) {
-            schoolId = student.getSchool().getId();
+                .orElseThrow(() -> new ForbiddenException("Student is unavailable"));
+        requirePayer(student, request.schoolId());
+        School school = student.getSchool();
+        var credential = schoolGateway.active(school.getId());
+        if (request.currency() != null && !"INR".equals(request.currency())) {
+            throw new BadRequestException("Only INR fee payments are supported.");
         }
-        School school = schoolRepository.findById(schoolId)
-                .orElseThrow(() -> new RuntimeException("School not found"));
 
-        // Lookup School's Razorpay Route Linked Account
-        String routeAccountId = schoolAccountRepository.findFirstBySchoolIdAndIsActiveTrue(school.getId())
-                .map(SchoolAccount::getRazorpayAccountId)
-                .orElse(null);
+        var selected = new LinkedHashSet<>(request.feeDueIds());
+        if (selected.isEmpty() || selected.contains(null) || selected.size() != request.feeDueIds().size()) {
+            throw new BadRequestException("Select one or more distinct fees.");
+        }
+        var dues = feeDueRepository.findByStudentIdAndSchoolIdOrderByDueDateAsc(student.getId(), school.getId())
+                .stream().filter(due -> selected.contains(due.getId())).toList();
+        if (dues.size() != selected.size() || dues.stream().anyMatch(due -> outstanding(due).signum() <= 0)) {
+            throw new BadRequestException("Some selected fees are no longer payable. Refresh fees and try again.");
+        }
+        BigDecimal amount = dues.stream().map(this::outstanding).reduce(BigDecimal.ZERO, BigDecimal::add);
+        long paise = paise(amount);
+        // The UI totals decimal fees using JavaScript numbers. Compare at the gateway's paise precision.
+        if (paise < 100 || amount.compareTo(request.totalAmount().setScale(2, java.math.RoundingMode.HALF_UP)) != 0) {
+            throw new BadRequestException("The selected fee balance has changed. Refresh fees and try again.");
+        }
 
-        // Pre-create internal payment entity in PENDING state
         Payment payment = new Payment();
         payment.setSchool(school);
         payment.setStudent(student);
-        payment.setAmount(request.totalAmount());
-        payment.setUnallocatedAmount(request.totalAmount());
+        payment.setAmount(amount);
+        payment.setUnallocatedAmount(amount);
         payment.setPaymentMode("ONLINE");
         payment.setPaymentDate(LocalDate.now());
         payment.setStatus("PENDING");
         payment.setVerificationStatus("APPROVED");
-        payment.setReceiptNumber("REC-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
-        payment.setCurrency(request.currency() != null ? request.currency() : "INR");
+        payment.setReceiptNumber("REC-" + UUID.randomUUID().toString().replace("-", "").toUpperCase(Locale.ROOT));
+        payment.setCurrency("INR");
+        payment.setGatewayCredentialId(credential.id());
+        payment = paymentRepository.saveAndFlush(payment);
+        for (Long dueId : selected) {
+            jdbc.update("insert into fee_payment_selected_due (payment_id, fee_due_id) values (?, ?)", payment.getId(), dueId);
+        }
 
-        payment = paymentRepository.save(payment);
-
-        // Call Razorpay Gateway Service
-        String orderId = razorpayGatewayService.createStudentFeeOrder(payment, student, school, routeAccountId);
+        String orderId = schoolGateway.createOrder(credential, paise, payment.getReceiptNumber());
         payment.setGatewayOrderId(orderId);
-        paymentRepository.save(payment);
-
-        // Audit Log
-        logGatewayEvent("STUDENT_FEE", payment.getId(), school, "ORDER_CREATED", orderId, null, payment.getAmount(), "PENDING", null);
-
-        long amountInPaise = request.totalAmount().multiply(BigDecimal.valueOf(100)).longValue();
-        String studentDisplayName = student.getFirstName() + (student.getLastName() != null ? " " + student.getLastName() : "");
-
-        return new GatewayOrderResponse(
-                orderId,
-                payment.getId(),
-                payment.getAmount(),
-                amountInPaise,
-                payment.getCurrency(),
-                razorpayGatewayService.getKeyId(),
-                school.getName(),
-                studentDisplayName,
-                payment.getReceiptNumber(),
-                routeAccountId,
-                razorpayGatewayService.isSandbox()
-        );
+        logGatewayEvent("STUDENT_FEE", payment.getId(), school, "ORDER_CREATED", orderId, null, amount, "PENDING", null);
+        String studentName = student.getFirstName() + (student.getLastName() == null ? "" : " " + student.getLastName());
+        return new GatewayOrderResponse(orderId, payment.getId(), amount, paise, "INR", credential.keyId(),
+                school.getName(), studentName, payment.getReceiptNumber(), null, false);
     }
 
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Track A: Online Gateway Verification & Dues Allocation
-    // ─────────────────────────────────────────────────────────────────────────────
+    private BigDecimal outstanding(FeeDue due) {
+        return due.getAmount().subtract(Objects.requireNonNullElse(due.getPaidAmount(), BigDecimal.ZERO))
+                .subtract(Objects.requireNonNullElse(due.getDiscountAmount(), BigDecimal.ZERO));
+    }
+
+    private long paise(BigDecimal amount) {
+        return amount.movePointRight(2).longValueExact();
+    }
+
+    private void requirePayer(Student student, Long requestedSchoolId) {
+        var user = AuthContextHolder.get();
+        if (user == null || student == null || student.getSchool() == null
+                || !Objects.equals(user.schoolId(), student.getSchool().getId())
+                || (requestedSchoolId != null && !Objects.equals(requestedSchoolId, user.schoolId()))) {
+            throw new ForbiddenException("Student is unavailable in this school");
+        }
+        boolean allowed = (user.role() == UserRole.STUDENT && Objects.equals(user.userId(), student.getUserId()))
+                || (user.role() == UserRole.PARENT && studentParentRepository
+                        .findByIdParentUserIdAndStudentId(user.userId(), student.getId()).isPresent());
+        if (!allowed) throw new ForbiddenException("You cannot pay fees for this student");
+    }
+
     @Override
     public GatewayVerificationResponse verifyOnlinePayment(GatewayPaymentVerifyRequest request) {
-        Payment payment = paymentRepository.findById(request.internalPaymentId())
-                .orElseThrow(() -> new RuntimeException("Payment record not found for id: " + request.internalPaymentId()));
-
-        // Idempotency: if already settled, return success immediately
-        if ("SUCCESS".equalsIgnoreCase(payment.getStatus())) {
-            return new GatewayVerificationResponse(
-                    true,
-                    payment.getId(),
-                    payment.getReceiptNumber(),
-                    "SUCCESS",
-                    payment.getAmount(),
-                    "Payment was already verified and settled."
-            );
+        Payment payment = paymentRepository.lockById(request.internalPaymentId())
+                .orElseThrow(() -> new ForbiddenException("Payment is unavailable"));
+        requirePayer(payment.getStudent(), request.schoolId());
+        if (!Objects.equals(payment.getSchool().getId(), payment.getStudent().getSchool().getId())
+                || !"ONLINE".equals(payment.getPaymentMode()) || payment.getGatewayOrderId() == null
+                || !payment.getGatewayOrderId().equals(request.razorpayOrderId())) {
+            throw new ForbiddenException("Payment order does not match");
         }
 
-        boolean isValid = razorpayGatewayService.verifySignature(
-                request.razorpayOrderId(),
-                request.razorpayPaymentId(),
-                request.razorpaySignature()
-        );
+        UUID credentialId = payment.getGatewayCredentialId();
+        String paymentId = request.razorpayPaymentId();
+        if (credentialId == null) {
+            if (!razorpayGatewayService.verifySignature(payment.getGatewayOrderId(), paymentId, request.razorpaySignature())) {
+                throw new BadRequestException("Payment signature verification failed.");
+            }
+        } else {
+            var credential = schoolGateway.byId(credentialId);
+            if (credential.schoolId() != payment.getSchool().getId()
+                    || !schoolGateway.verifyCheckout(credential, payment.getGatewayOrderId(), paymentId, request.razorpaySignature())) {
+                throw new BadRequestException("Payment signature verification failed.");
+            }
+            if (!"SUCCESS".equals(payment.getStatus())) {
+                checkCaptured(payment, paymentId, schoolGateway.fetchPayment(credential, paymentId));
+            }
+        }
+        settle(payment, paymentId);
+        return new GatewayVerificationResponse(true, payment.getId(), payment.getReceiptNumber(), "SUCCESS",
+                payment.getAmount(), "Payment successfully verified and settled.");
+    }
 
-        if (!isValid) {
-            payment.setStatus("FAILED");
-            payment.setFailureReason("Digital signature verification failed");
-            paymentRepository.save(payment);
+    private void checkCaptured(Payment payment, String paymentId, JSONObject captured) {
+        if (!"captured".equals(captured.optString("status"))
+                || !paymentId.equals(captured.optString("id"))
+                || !payment.getGatewayOrderId().equals(captured.optString("order_id"))
+                || paise(payment.getAmount()) != captured.optLong("amount", -1)
+                || !payment.getCurrency().equals(captured.optString("currency"))) {
+            throw new BadRequestException("Razorpay has not confirmed this payment. Check your payment history before retrying.");
+        }
+    }
 
-            logGatewayEvent("STUDENT_FEE", payment.getId(), payment.getSchool(), "VERIFICATION_FAILED",
-                    request.razorpayOrderId(), request.razorpayPaymentId(), payment.getAmount(), "FAILED", null);
-
-            return new GatewayVerificationResponse(
-                    false,
-                    payment.getId(),
-                    payment.getReceiptNumber(),
-                    "FAILED",
-                    payment.getAmount(),
-                    "Payment signature verification failed."
-            );
+    private void settle(Payment payment, String paymentId) {
+        if ("SUCCESS".equals(payment.getStatus())) {
+            if (!paymentId.equals(payment.getGatewayPaymentId())) {
+                throw new BadRequestException("Payment was already settled under a different reference.");
+            }
+            return;
+        }
+        if (!"PENDING".equals(payment.getStatus())
+                && !(payment.getGatewayCredentialId() == null && "FAILED".equals(payment.getStatus()))) {
+            throw new BadRequestException("This payment can no longer be settled.");
         }
 
-        // Signature Verified: Settle payment and perform waterfall allocation
+        List<Long> dueIds = payment.getGatewayCredentialId() == null
+                ? feeDueRepository.findByStudentIdAndSchoolIdOrderByDueDateAsc(payment.getStudent().getId(),
+                        payment.getSchool().getId()).stream().map(FeeDue::getId).toList()
+                : jdbc.queryForList("select fee_due_id from fee_payment_selected_due where payment_id = ?",
+                        Long.class, payment.getId());
         payment.setStatus("SUCCESS");
-        payment.setGatewayPaymentId(request.razorpayPaymentId());
-        payment.setGatewaySignature(request.razorpaySignature());
-        payment.setTransactionId(request.razorpayPaymentId());
-        payment = paymentRepository.save(payment);
-
-        // Fetch student's unpaid dues in priority order
-        List<FeeDue> studentDues = feeDueRepository.findByStudentIdAndSchoolIdOrderByDueDateAsc(
-                payment.getStudent().getId(), payment.getSchool().getId()
-        );
-        List<Long> eligibleDueIds = studentDues.stream()
-                .filter(d -> !"PAID".equalsIgnoreCase(d.getStatus()))
-                .map(FeeDue::getId)
-                .toList();
-
-        allocatePaymentToDues(payment, eligibleDueIds);
-
+        payment.setGatewayPaymentId(paymentId);
+        payment.setTransactionId(paymentId);
+        paymentRepository.save(payment);
+        allocatePaymentToDues(payment, dueIds);
         sendPaymentSuccessNotifications(payment.getSchool(), payment.getStudent(), payment);
-
         logGatewayEvent("STUDENT_FEE", payment.getId(), payment.getSchool(), "PAYMENT_SETTLED",
-                request.razorpayOrderId(), request.razorpayPaymentId(), payment.getAmount(), "SUCCESS", null);
-
-        return new GatewayVerificationResponse(
-                true,
-                payment.getId(),
-                payment.getReceiptNumber(),
-                "SUCCESS",
-                payment.getAmount(),
-                "Payment successfully verified and settled."
-        );
+                payment.getGatewayOrderId(), paymentId, payment.getAmount(), "SUCCESS", null);
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
@@ -277,17 +302,25 @@ public class FeePaymentServiceImpl implements FeePaymentService {
     // ─────────────────────────────────────────────────────────────────────────────
     @Override
     public PaymentResponse submitOfflinePayment(OfflinePaymentSubmissionRequest request, Long submittedByUserId) {
-        Long schoolId = request.schoolId();
         Student student = studentRepository.findById(request.studentId())
-                .orElseThrow(() -> new RuntimeException("Student not found"));
+                .orElseThrow(() -> new ForbiddenException("Student is unavailable"));
+        var actor = AuthContextHolder.get();
+        School school = student.getSchool();
+        boolean canCollect = actor != null && school != null && Objects.equals(actor.schoolId(), school.getId())
+                && (request.schoolId() == null || request.schoolId().equals(school.getId()))
+                && (actor.role() == UserRole.SUPER_ADMIN
+                    || authorizationService.hasPermission(school.getId(), actor.userId(), "fees.fee_invoice.edit"));
+        if (!canCollect) requirePayer(student, request.schoolId());
 
-        if (schoolId == null && student.getSchool() != null) {
-            schoolId = student.getSchool().getId();
+        boolean isCashierDirect = canCollect && "CASH".equalsIgnoreCase(request.paymentMode());
+        if (isCashierDirect && request.feeDueIds() != null && !request.feeDueIds().isEmpty()) {
+            List<FeeDue> selected = feeDueRepository.lockByIds(request.feeDueIds());
+            if (selected.size() != new HashSet<>(request.feeDueIds()).size()
+                    || selected.stream().anyMatch(due -> !student.getId().equals(due.getStudent().getId())
+                            || !school.getId().equals(due.getSchool().getId()))) {
+                throw new ForbiddenException("Selected fees are unavailable in this school");
+            }
         }
-        School school = schoolRepository.findById(schoolId)
-                .orElseThrow(() -> new RuntimeException("School not found"));
-
-        boolean isCashierDirect = "CASH".equalsIgnoreCase(request.paymentMode()) && submittedByUserId != null;
 
         Payment payment = new Payment();
         payment.setSchool(school);
@@ -361,8 +394,12 @@ public class FeePaymentServiceImpl implements FeePaymentService {
 
     @Override
     public PaymentResponse verifyOfflinePayment(Long paymentId, OfflinePaymentVerificationRequest request, Long verifiedByUserId) {
-        Payment payment = paymentRepository.findById(paymentId)
-                .orElseThrow(() -> new RuntimeException("Payment not found for id: " + paymentId));
+        Payment payment = paymentRepository.lockById(paymentId)
+                .orElseThrow(() -> new ForbiddenException("Payment is unavailable"));
+        var actor = AuthContextHolder.get();
+        if (actor == null || !Objects.equals(actor.schoolId(), payment.getSchool().getId())) {
+            throw new ForbiddenException("Payment is unavailable in this school");
+        }
 
         if (!"PENDING_VERIFICATION".equalsIgnoreCase(payment.getVerificationStatus())) {
             throw new IllegalStateException("Payment is not in PENDING_VERIFICATION state (current: " + payment.getVerificationStatus() + ")");
@@ -408,52 +445,53 @@ public class FeePaymentServiceImpl implements FeePaymentService {
     // ─────────────────────────────────────────────────────────────────────────────
     @Override
     public void processWebhookEvent(String payload, String signature) {
-        boolean valid = razorpayGatewayService.verifyWebhookSignature(payload, signature);
-        if (!valid) {
-            log.warn("Unauthorized webhook attempt rejected due to invalid signature");
-            throw new SecurityException("Invalid webhook signature");
+        if (signature == null || !signature.matches("[a-fA-F0-9]{64}")
+                || !razorpayGatewayService.verifyWebhookSignature(payload, signature)) {
+            throw new ForbiddenException("Invalid webhook signature");
         }
+        JSONObject captured = capturedEntity(new JSONObject(payload));
+        if (captured == null) return;
+        paymentRepository.findByGatewayOrderIdAndGatewayCredentialIdIsNull(captured.optString("order_id"))
+                .ifPresent(payment -> {
+                    String paymentId = captured.optString("id");
+                    checkCaptured(payment, paymentId, captured);
+                    settle(payment, paymentId);
+                });
+    }
 
-        try {
-            JSONObject eventJson = new JSONObject(payload);
-            String event = eventJson.optString("event");
-            log.info("Processing Razorpay webhook event: {}", event);
-
-            if ("payment.captured".equals(event)) {
-                JSONObject payloadObj = eventJson.optJSONObject("payload");
-                if (payloadObj != null) {
-                    JSONObject paymentObj = payloadObj.optJSONObject("payment");
-                    if (paymentObj != null) {
-                        JSONObject entity = paymentObj.optJSONObject("entity");
-                        if (entity != null) {
-                            String orderId = entity.optString("order_id");
-                            String gatewayPaymentId = entity.optString("id");
-
-                            if (orderId != null && !orderId.isBlank()) {
-                                paymentRepository.findByGatewayOrderId(orderId).ifPresent(p -> {
-                                    if ("PENDING".equalsIgnoreCase(p.getStatus())) {
-                                        p.setStatus("SUCCESS");
-                                        p.setGatewayPaymentId(gatewayPaymentId);
-                                        p.setTransactionId(gatewayPaymentId);
-                                        paymentRepository.save(p);
-
-                                        List<FeeDue> dues = feeDueRepository.findByStudentIdAndSchoolIdOrderByDueDateAsc(
-                                                p.getStudent().getId(), p.getSchool().getId()
-                                        );
-                                        List<Long> dueIds = dues.stream().filter(d -> !"PAID".equals(d.getStatus())).map(FeeDue::getId).toList();
-                                        allocatePaymentToDues(p, dueIds);
-                                        sendPaymentSuccessNotifications(p.getSchool(), p.getStudent(), p);
-                                        log.info("Webhook auto-reconciled student fee payment id={}", p.getId());
-                                    }
-                                });
-                            }
-                        }
-                    }
-                }
+    @Override
+    public void processSchoolWebhook(UUID credentialId, byte[] payload, String signature) {
+        var credential = schoolGateway.byId(credentialId);
+        if (!schoolGateway.verifyWebhook(credential, payload, signature)) {
+            throw new ForbiddenException("Invalid webhook signature");
+        }
+        JSONObject event = new JSONObject(new String(payload, StandardCharsets.UTF_8));
+        JSONObject captured = capturedEntity(event);
+        if (captured == null) return;
+        if ("PENDING".equals(credential.status())) {
+            String paymentId = captured.optString("id");
+            JSONObject confirmed = schoolGateway.fetchPayment(credential, paymentId);
+            if (!"captured".equals(confirmed.optString("status")) || !paymentId.equals(confirmed.optString("id"))) {
+                throw new BadRequestException("Razorpay could not confirm the webhook's captured payment.");
             }
-        } catch (Exception e) {
-            log.error("Error processing webhook payload: {}", e.getMessage(), e);
+            schoolGateway.activate(credential);
         }
+        paymentRepository.findByGatewayOrderIdAndGatewayCredentialId(captured.optString("order_id"), credentialId)
+                .ifPresent(payment -> {
+                    if (credential.schoolId() != payment.getSchool().getId()) {
+                        throw new ForbiddenException("Payment does not match this school");
+                    }
+                    String paymentId = captured.optString("id");
+                    if (!"SUCCESS".equals(payment.getStatus())) {
+                        checkCaptured(payment, paymentId, schoolGateway.fetchPayment(credential, paymentId));
+                    }
+                    settle(payment, paymentId);
+                });
+    }
+
+    private JSONObject capturedEntity(JSONObject event) {
+        return "payment.captured".equals(event.optString("event"))
+                ? event.getJSONObject("payload").getJSONObject("payment").getJSONObject("entity") : null;
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
@@ -464,8 +502,8 @@ public class FeePaymentServiceImpl implements FeePaymentService {
         List<PaymentResponse.PaymentAllocationResponse> allocations = new ArrayList<>();
 
         if (feeDueIds != null && !feeDueIds.isEmpty()) {
-            List<FeeDue> dues = feeDueRepository.findAllById(feeDueIds);
-            dues.sort(Comparator.comparing(FeeDue::getDueDate));
+            List<FeeDue> dues = new ArrayList<>(feeDueRepository.lockByIds(feeDueIds));
+            dues.sort(Comparator.comparing(FeeDue::getDueDate, Comparator.nullsLast(Comparator.naturalOrder())));
 
             for (FeeDue due : dues) {
                 if (remainingToAllocate.compareTo(BigDecimal.ZERO) <= 0) break;
@@ -520,10 +558,11 @@ public class FeePaymentServiceImpl implements FeePaymentService {
                     NotificationPriority.MEDIUM,
                     "Fee Payment",
                     "Fees has been paid for " + student.getName() + ".",
+                    "Fee Payment",
+                    "Fees has been paid for " + student.getName() + ".",
                     "/finance/payments",
-                    "Download Receipt",
                     "FEE_PAYMENT",
-                    String.valueOf(payment.getId()),
+                    payment.getId(),
                     Map.of(
                             "paymentId", payment.getId(),
                             "receiptNumber", payment.getReceiptNumber(),

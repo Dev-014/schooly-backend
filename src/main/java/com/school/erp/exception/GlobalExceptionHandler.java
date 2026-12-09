@@ -74,7 +74,7 @@ public class GlobalExceptionHandler {
             HttpMessageNotReadableException exception,
             HttpServletRequest request
     ) {
-        log.warn("Malformed JSON request body at [{} {}]: {}", request.getMethod(), request.getRequestURI(), exception.getMessage());
+        log.warn("Malformed JSON request body at [{} {}]", request.getMethod(), request.getRequestURI());
         return ResponseEntity.badRequest().body(ApiResponse.error("Malformed or unreadable request body"));
     }
 

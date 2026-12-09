@@ -11,6 +11,10 @@ public interface FeeDueRepository extends JpaRepository<FeeDue, Long> {
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"feeCategory"})
     List<FeeDue> findByStudentIdAndSchoolIdOrderByDueDateAsc(Long studentId, Long schoolId);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select d from FeeDue d where d.id in :ids order by d.id")
+    List<FeeDue> lockByIds(List<Long> ids);
+
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"feeCategory"})
     List<FeeDue> findByStudentIdAndSchoolIdAndStatusInOrderByDueDateAsc(Long studentId, Long schoolId, List<String> statuses);
     boolean existsByStudentIdAndFeeStructureIdAndIsAdHocFalse(Long studentId, Long feeStructureId);

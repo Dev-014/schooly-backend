@@ -20,6 +20,16 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     Page<Payment> findBySchoolIdAndVerificationStatusOrderByCreatedAtDesc(Long schoolId, String verificationStatus, Pageable pageable);
 
     java.util.Optional<Payment> findByGatewayOrderId(String gatewayOrderId);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select p from Payment p where p.id = :id")
+    java.util.Optional<Payment> lockById(Long id);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    java.util.Optional<Payment> findByGatewayOrderIdAndGatewayCredentialId(String orderId, java.util.UUID credentialId);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    java.util.Optional<Payment> findByGatewayOrderIdAndGatewayCredentialIdIsNull(String orderId);
     java.util.Optional<Payment> findByGatewayPaymentId(String gatewayPaymentId);
 
     @Query("SELECT p FROM Payment p WHERE p.school.id = :schoolId AND " +

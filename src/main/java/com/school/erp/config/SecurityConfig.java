@@ -66,7 +66,7 @@ public class SecurityConfig {
                     "/swagger-ui", "/swagger-ui/**", "/swagger-ui.html",
                     "/api/auth/**", "/api/onboarding/**",
                     "/api/v1/finance/payments/webhook",
-                    "/api/v1/webhooks/razorpay",
+                    "/api/v1/webhooks/razorpay", "/api/v1/webhooks/razorpay/schools/*",
                     "/webjars/**", "/error", "/"
                 ).permitAll()
                 // Secure by default: any new endpoint requires an authenticated JWT principal

@@ -142,7 +142,7 @@ public class FeeDiscountAndPaymentTest {
 
         when(schoolRepository.findById(1000L)).thenReturn(Optional.of(testSchool));
         when(studentRepository.findById(23L)).thenReturn(Optional.of(testStudent));
-        when(feeDueRepository.findAllById(List.of(40L))).thenReturn(new java.util.ArrayList<>(List.of(due)));
+        when(feeDueRepository.lockByIds(List.of(40L))).thenReturn(new java.util.ArrayList<>(List.of(due)));
         when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         FeePaymentRequest request = new FeePaymentRequest();
