@@ -85,6 +85,9 @@ class AdminHrLeaveControllerTest {
 
     @Test
     void testApplyLeave_WithStartDateEndDate_Success() throws Exception {
+        com.school.erp.security.AuthContextHolder.set(
+                new com.school.erp.security.AuthenticatedUser(2L, 1000L, com.school.erp.entity.auth.UserRole.TEACHER));
+        when(authorizationService.hasPermission(eq(1000L), eq(2L), eq("staff_hr.apply_leave.view"))).thenReturn(true);
         when(leaveService.applyLeave(eq(1000L), any(StaffLeaveRequest.class))).thenReturn(sampleDto);
 
         String payload = """
@@ -109,6 +112,9 @@ class AdminHrLeaveControllerTest {
 
     @Test
     void testApplyLeave_WithFromDateToDateAliases_Success() throws Exception {
+        com.school.erp.security.AuthContextHolder.set(
+                new com.school.erp.security.AuthenticatedUser(2L, 1000L, com.school.erp.entity.auth.UserRole.STAFF));
+        when(authorizationService.hasPermission(eq(1000L), eq(2L), eq("staff_hr.apply_leave.view"))).thenReturn(true);
         when(leaveService.applyLeave(eq(1000L), any(StaffLeaveRequest.class))).thenReturn(sampleDto);
 
         String payload = """
@@ -184,5 +190,27 @@ class AdminHrLeaveControllerTest {
                         .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("APPROVED"));
+    }
+
+    @Test
+    void testApplyLeave_ForbiddenWithoutPermission() throws Exception {
+        com.school.erp.security.AuthContextHolder.set(
+                new com.school.erp.security.AuthenticatedUser(3L, 1000L, com.school.erp.entity.auth.UserRole.STAFF));
+        when(authorizationService.hasPermission(eq(1000L), eq(3L), anyString())).thenReturn(false);
+
+        String payload = """
+                {
+                    "staffId": 3,
+                    "leaveTypeId": 1,
+                    "startDate": "2026-10-27",
+                    "endDate": "2026-10-29",
+                    "reason": "Personal"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/admin/schools/1000/hr/leaves")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isForbidden());
     }
 }

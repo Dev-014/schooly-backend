@@ -402,6 +402,9 @@ public class StudentService {
         student.setAlternatePhone(request.alternatePhone());
         student.setGuardianEmail(request.guardianEmail());
         student.setGuardianOccupation(request.guardianOccupation());
+        if (request.motherName() != null) {
+            student.setMotherName(request.motherName().trim());
+        }
 
         if (request.categoryId() != null) {
             student.setCategory(studentCategoryRepository.findById(request.categoryId()).orElse(null));
@@ -481,6 +484,7 @@ public class StudentService {
                 student.getAlternatePhone(),
                 student.getGuardianEmail(),
                 student.getGuardianOccupation(),
+                student.getMotherName(),
                 student.getCategory() != null ? student.getCategory().getId() : null,
                 student.getHouse() != null ? student.getHouse().getId() : null,
                 student.getFamily() != null ? student.getFamily().getId() : null

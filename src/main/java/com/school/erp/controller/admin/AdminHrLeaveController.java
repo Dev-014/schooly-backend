@@ -28,6 +28,7 @@ public class AdminHrLeaveController {
     }
 
     @PostMapping
+    @PermissionRequired({"staff_hr.apply_leave.view", "leave_management.staff_leaves.edit"})
     public ResponseEntity<StaffLeaveDTO> applyLeave(
             @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
             @RequestParam(value = "schoolId", required = false) Long paramSchoolId,

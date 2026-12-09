@@ -187,13 +187,16 @@ public class TeacherFeeServiceImpl implements TeacherFeeService {
             FeeReminder saved = feeReminderRepository.save(reminder);
 
             if (notificationService != null) {
+                String notifMessage = (request.getCustomMessage() != null && !request.getCustomMessage().isBlank())
+                        ? request.getCustomMessage().trim()
+                        : "Pending fee balance of " + totalPending + " is due for " + student.getName() + ".";
                 notificationService.notifyStudentAndParents(
                         schoolId,
                         student,
                         NotificationType.FEE_DUE_REMINDER,
                         NotificationPriority.HIGH,
-                        "Fee Payment Reminder: " + student.getName(),
-                        "Pending fee balance of " + totalPending + " is due for " + student.getName() + ". Please clear the dues at the earliest.",
+                        "Fee Reminder",
+                        notifMessage,
                         "/finance/dues",
                         "Pay Now",
                         "FEE_REMINDER",

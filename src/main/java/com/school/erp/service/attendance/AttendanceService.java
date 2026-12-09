@@ -374,6 +374,21 @@ public class AttendanceService {
                     saved.getId(),
                     meta
             );
+        } else if ("PRESENT".equals(status)) {
+            notificationService.notifyStudentAndParents(
+                    schoolId,
+                    student,
+                    NotificationType.ATTENDANCE_PRESENT,
+                    NotificationPriority.NORMAL,
+                    "Attendance",
+                    studentName + " marked present on " + saved.getAttendanceDate() + ".",
+                    "Attendance",
+                    studentName + " marked present on " + saved.getAttendanceDate() + ".",
+                    "/attendance",
+                    "ATTENDANCE",
+                    saved.getId(),
+                    meta
+            );
         } else if ("LATE".equals(status)) {
             notificationService.notifyStudentAndParents(
                     schoolId,

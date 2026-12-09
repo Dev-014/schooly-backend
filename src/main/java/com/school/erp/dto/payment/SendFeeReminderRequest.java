@@ -13,4 +13,6 @@ public class SendFeeReminderRequest {
 
     @NotNull(message = "Method is required")
     private String method; // APP, SMS, WHATSAPP
+
+    private String customMessage;
 }

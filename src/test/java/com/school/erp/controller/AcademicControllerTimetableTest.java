@@ -49,7 +49,7 @@ class AcademicControllerTimetableTest {
                 1L, "Math", "MATH101", 1L, "John Doe", "101", "ACTIVE"
         );
 
-        when(academicService.getTimetableGrid(1L, 1L, null, "MONDAY", 1L, null))
+        when(academicService.getTimetableGrid(1L, 1L, null, "MONDAY", 1L, null, null))
                 .thenReturn(List.of(response));
 
         mockMvc.perform(get("/api/v1/academics/timetable-entries")

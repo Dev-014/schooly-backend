@@ -142,6 +142,7 @@ public class AdminHrPayrollController {
     }
 
     @GetMapping("/my")
+    @PermissionRequired({"staff_hr.my_payslips.view", "staff_hr.payroll.view"})
     public ResponseEntity<List<StaffPayrollDTO>> getMyPayrolls(
             @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
             @RequestParam(value = "schoolId", required = false) Long paramSchoolId) {
@@ -149,6 +150,7 @@ public class AdminHrPayrollController {
     }
 
     @GetMapping("/my/{id}/payslip")
+    @PermissionRequired({"staff_hr.my_payslips.view", "staff_hr.payroll.view"})
     public ResponseEntity<StaffPayslipDTO> getMyPayslip(
             @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
             @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
@@ -157,6 +159,7 @@ public class AdminHrPayrollController {
     }
 
     @GetMapping(value = "/my/{id}/payslip/pdf", produces = org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    @PermissionRequired({"staff_hr.my_payslips.view", "staff_hr.payroll.view"})
     public ResponseEntity<byte[]> getMyPayslipPdf(
             @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
             @RequestParam(value = "schoolId", required = false) Long paramSchoolId,

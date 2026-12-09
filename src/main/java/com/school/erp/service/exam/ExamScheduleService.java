@@ -170,9 +170,8 @@ public class ExamScheduleService {
                     true,
                     NotificationType.EXAM_SCHEDULE_PUBLISHED,
                     NotificationPriority.MEDIUM,
-                    "Exam Scheduled: " + subject.getName(),
-                    setup.getName() + " exam for " + subject.getName() + " (" + schoolClass.getName()
-                            + ") has been scheduled on " + saved.getExamDate() + " from " + saved.getStartTime() + " to " + saved.getEndTime() + ".",
+                    "Exam Scheduled",
+                    subject.getName() + " exam scheduled on " + saved.getExamDate() + " (" + saved.getStartTime() + ").",
                     "/exams/schedule",
                     "View Schedule",
                     "EXAM_SCHEDULE",

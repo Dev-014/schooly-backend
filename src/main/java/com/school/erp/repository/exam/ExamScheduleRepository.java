@@ -25,13 +25,13 @@ public interface ExamScheduleRepository extends JpaRepository<ExamSchedule, Long
            "WHERE s.school.id = :schoolId " +
            "AND (:examSetupId IS NULL OR s.examSetup.id = :examSetupId) " +
            "AND (:classId IS NULL OR s.schoolClass.id = :classId) " +
-           "AND (:sectionId IS NULL OR s.section.id = :sectionId) " +
+           "AND (:sectionId IS NULL OR s.section IS NULL OR s.section.id = :sectionId) " +
            "AND (:search IS NULL OR LOWER(sub.name) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) OR LOWER(sub.code) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%'))) " +
            "ORDER BY s.examDate ASC, s.startTime ASC",
            countQuery = "SELECT COUNT(s) FROM ExamSchedule s WHERE s.school.id = :schoolId " +
            "AND (:examSetupId IS NULL OR s.examSetup.id = :examSetupId) " +
            "AND (:classId IS NULL OR s.schoolClass.id = :classId) " +
-           "AND (:sectionId IS NULL OR s.section.id = :sectionId) " +
+           "AND (:sectionId IS NULL OR s.section IS NULL OR s.section.id = :sectionId) " +
            "AND (:search IS NULL OR LOWER(s.subject.name) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) OR LOWER(s.subject.code) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')))")
     Page<ExamSchedule> filterSchedules(
             @Param("schoolId") Long schoolId,
@@ -68,7 +68,7 @@ public interface ExamScheduleRepository extends JpaRepository<ExamSchedule, Long
            "AND (:termId IS NULL OR s.examSetup.term.id = :termId) " +
            "AND (:examSetupId IS NULL OR s.examSetup.id = :examSetupId) " +
            "AND (:classId IS NULL OR s.schoolClass.id = :classId) " +
-           "AND (:sectionId IS NULL OR s.section.id = :sectionId) " +
+           "AND (:sectionId IS NULL OR s.section IS NULL OR s.section.id = :sectionId) " +
            "AND (:subjectId IS NULL OR s.subject.id = :subjectId) " +
            "ORDER BY s.examDate DESC, s.startTime DESC")
     List<ExamSchedule> findSchedulesForAttendanceSummary(
