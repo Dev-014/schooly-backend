@@ -9,6 +9,8 @@ import com.school.erp.entity.finance.SchoolAccount;
 import com.school.erp.entity.student.Student;
 import com.school.erp.entity.superadmin.School;
 import com.school.erp.entity.superadmin.SchoolSubscription;
+import com.school.erp.exception.BadRequestException;
+import com.school.erp.exception.UnauthorizedException;
 import lombok.extern.slf4j.Slf4j;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -61,6 +63,9 @@ public class RazorpayGatewayService {
      */
     public String createStudentFeeOrder(Payment payment, Student student, School school, String schoolRazorpayAccountId) {
         long amountInPaise = payment.getAmount().multiply(BigDecimal.valueOf(100)).longValue();
+        if (amountInPaise < 100) {
+            throw new BadRequestException("Order amount must be at least ₹1.00 (100 paise)");
+        }
 
         if (isSandbox()) {
             String mockOrderId = "order_sim_" + UUID.randomUUID().toString().replace("-", "").substring(0, 14);
@@ -100,6 +105,9 @@ public class RazorpayGatewayService {
             return order.get("id");
         } catch (RazorpayException e) {
             log.error("Failed to create Razorpay Order for payment id={}: {}", payment.getId(), e.getMessage(), e);
+            if (isAuthenticationError(e)) {
+                throw new UnauthorizedException("Payment Gateway Authentication Failed: " + e.getMessage());
+            }
             throw new RuntimeException("Payment Gateway Error: Unable to initiate order. " + e.getMessage());
         }
     }
@@ -109,6 +117,9 @@ public class RazorpayGatewayService {
      */
     public String createSubscriptionOrder(SchoolSubscription subscription, School school) {
         long amountInPaise = subscription.getTotalAmount().multiply(BigDecimal.valueOf(100)).longValue();
+        if (amountInPaise < 100) {
+            throw new BadRequestException("Subscription order amount must be at least ₹1.00 (100 paise)");
+        }
 
         if (isSandbox()) {
             String mockOrderId = "order_sub_sim_" + UUID.randomUUID().toString().replace("-", "").substring(0, 14);
@@ -135,14 +146,25 @@ public class RazorpayGatewayService {
             return order.get("id");
         } catch (RazorpayException e) {
             log.error("Failed to create Razorpay Order for subscription id={}: {}", subscription.getId(), e.getMessage(), e);
+            if (isAuthenticationError(e)) {
+                throw new UnauthorizedException("Subscription Gateway Authentication Failed: " + e.getMessage());
+            }
             throw new RuntimeException("Subscription Gateway Error: " + e.getMessage());
         }
+    }
+
+    private boolean isAuthenticationError(RazorpayException e) {
+        String msg = e.getMessage();
+        return msg != null && (msg.toLowerCase().contains("authentication failed") || msg.contains("401"));
     }
 
     /**
      * Verifies payment signature (HMAC-SHA256).
      */
     public boolean verifySignature(String orderId, String paymentId, String signature) {
+        if (orderId == null || orderId.isBlank() || paymentId == null || paymentId.isBlank() || signature == null || signature.isBlank()) {
+            return false;
+        }
         if (isSandbox()) {
             log.info("[SANDBOX] Auto-validating simulated signature for orderId={}, paymentId={}", orderId, paymentId);
             return true;

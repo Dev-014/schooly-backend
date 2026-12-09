@@ -15,7 +15,7 @@ public record GatewayOrderCreateRequest(
         List<Long> feeDueIds,
 
         @NotNull(message = "totalAmount is required")
-        @DecimalMin(value = "0.0", inclusive = false, message = "totalAmount must be greater than zero")
+        @DecimalMin(value = "1.00", inclusive = true, message = "totalAmount must be at least ₹1.00 (100 paise)")
         BigDecimal totalAmount,
 
         String currency

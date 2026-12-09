@@ -63,8 +63,14 @@ public class FeePaymentController {
     @PostMapping("/verify")
     public ResponseEntity<ApiResponse<GatewayVerificationResponse>> verifyOnlinePayment(
             @Valid @RequestBody GatewayPaymentVerifyRequest request) {
+        GatewayVerificationResponse result = feePaymentService.verifyOnlinePayment(request);
+        if (!result.verified()) {
+            return ResponseEntity.badRequest().body(
+                    ApiResponse.error(result.message() != null ? result.message() : "Payment signature verification failed")
+            );
+        }
         return ResponseEntity.ok(
-                ApiResponse.success(feePaymentService.verifyOnlinePayment(request), "Payment verification processed")
+                ApiResponse.success(result, "Payment verification processed")
         );
     }
 

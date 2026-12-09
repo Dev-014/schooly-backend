@@ -40,4 +40,12 @@ public class SchoolAccountController {
         SchoolAccountResponse response = schoolAccountService.toggleActiveStatus(id, schoolId);
         return ResponseEntity.ok(ApiResponse.success(response, "Account status updated successfully"));
     }
+
+    @PostMapping("/{id}/link-razorpay")
+    public ResponseEntity<ApiResponse<SchoolAccountResponse>> linkRazorpayRoute(
+            @PathVariable Long id,
+            @RequestParam Long schoolId) {
+        SchoolAccountResponse response = schoolAccountService.linkRazorpayRouteAccount(id, schoolId);
+        return ResponseEntity.ok(ApiResponse.success(response, "Account linked to Razorpay Route successfully"));
+    }
 }

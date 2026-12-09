@@ -12,4 +12,10 @@ public class SchoolAccountRequest {
     private String accountType;
 
     private Boolean isActive = true;
+
+    private String accountHolderName;
+    private String bankAccountNumber;
+    private String ifscCode;
+    private String bankName;
+    private String branchName;
 }
