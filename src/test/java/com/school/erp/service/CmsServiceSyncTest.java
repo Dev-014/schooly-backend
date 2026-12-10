@@ -180,7 +180,7 @@ class CmsServiceSyncTest {
                 service.updateSettings(8L, CmsSettingDto.builder().activeThemeId(2).build()));
 
         assertThrows(IllegalArgumentException.class, () ->
-                service.updateSettings(7L, CmsSettingDto.builder().activeThemeId(4).build()));
+                service.updateSettings(7L, CmsSettingDto.builder().activeThemeId(99).build()));
 
         when(settingRepository.findFirstBySchoolIdOrderByIdAsc(7L)).thenReturn(Optional.empty());
         when(settingRepository.save(any())).thenAnswer(call -> call.getArgument(0));

@@ -39,7 +39,7 @@ public class CmsService {
     private final SchoolRepository schoolRepository;
     private final ObjectMapper objectMapper;
 
-    public static final Set<Integer> SUPPORTED_THEME_IDS = Set.of(1, 2, 3);
+    public static final Set<Integer> SUPPORTED_THEME_IDS = Set.of(1, 2, 3, 4, 5, 6, 7, 8, 9);
 
     private Long resolveSchoolId(Long schoolId) {
         if (schoolId != null) return schoolId;
@@ -1237,7 +1237,7 @@ public class CmsService {
 
         if (dto.getActiveThemeId() != null && !SUPPORTED_THEME_IDS.contains(dto.getActiveThemeId())) {
             throw new IllegalArgumentException(
-                    "Unsupported activeThemeId: " + dto.getActiveThemeId() + ". Supported IDs are 1, 2, 3.");
+                    "Unsupported activeThemeId: " + dto.getActiveThemeId() + ". Supported IDs are 1-9.");
         }
 
         Optional<CmsSetting> opt = (targetSchoolId != null)

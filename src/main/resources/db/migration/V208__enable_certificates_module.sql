@@ -1,6 +1,6 @@
 -- Enable CERTIFICATES module for existing schools in school_module_access
 UPDATE platform_modules
-SET default_enabled = TRUE
+SET is_default = TRUE
 WHERE code = 'CERTIFICATES';
 
 INSERT INTO school_module_access (school_id, module_id, enabled, enabled_at)

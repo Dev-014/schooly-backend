@@ -34,4 +34,9 @@ public class IdCardGeneration {
     @CreatedDate
     @Column(name = "generated_at", nullable = false, updatable = false)
     private LocalDateTime generatedAt;
+
+    @PrePersist
+    protected void onCreate() {
+        if (generatedAt == null) generatedAt = LocalDateTime.now();
+    }
 }
