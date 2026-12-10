@@ -437,6 +437,7 @@ public class HrStaffService {
                         .staffId(staff.getId())
                         .documentType(doc.getDocumentType())
                         .fileName(doc.getFileName())
+                        .title(doc.getFileName())
                         .fileUrl(doc.getFileUrl())
                         .build())
                 .collect(Collectors.toList());
@@ -457,6 +458,7 @@ public class HrStaffService {
                 .staffId(staff.getId())
                 .documentType(saved.getDocumentType())
                 .fileName(saved.getFileName())
+                .title(saved.getFileName())
                 .fileUrl(saved.getFileUrl())
                 .build();
     }

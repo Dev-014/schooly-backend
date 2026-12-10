@@ -23,6 +23,7 @@ public class ExamAttendanceRecordRequest {
     private Long sectionId;
     private Long examSetupId;
     private Long examScheduleId;
+    private Long subjectId;
 
     private String roomNumber;
 

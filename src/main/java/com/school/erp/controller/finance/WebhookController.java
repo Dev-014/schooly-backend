@@ -18,6 +18,15 @@ public class WebhookController {
         this.feePaymentService = feePaymentService;
     }
 
+    @PostMapping("/razorpay/schools/{credentialId}")
+    public ResponseEntity<String> handleSchoolWebhook(
+            @PathVariable java.util.UUID credentialId,
+            @RequestBody byte[] payload,
+            @RequestHeader(value = "X-Razorpay-Signature", required = false) String signature) {
+        feePaymentService.processSchoolWebhook(credentialId, payload, signature);
+        return ResponseEntity.ok("OK");
+    }
+
     @PostMapping("/razorpay")
     public ResponseEntity<String> handleRazorpayWebhook(
             @RequestBody String payload,

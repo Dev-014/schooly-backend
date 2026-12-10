@@ -12,6 +12,9 @@ import com.school.erp.entity.exam.ExamTerm;
 import com.school.erp.entity.notification.NotificationPriority;
 import com.school.erp.entity.notification.NotificationType;
 import com.school.erp.exception.ResourceNotFoundException;
+import com.school.erp.exception.BadRequestException;
+import com.school.erp.entity.exam.ExamTeacherRemark;
+import com.school.erp.repository.exam.ExamTeacherRemarkRepository;
 import com.school.erp.repository.academic.SchoolClassRepository;
 import com.school.erp.repository.superadmin.SchoolRepository;
 import com.school.erp.repository.academic.SectionRepository;
@@ -29,7 +32,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import com.school.erp.entity.exam.ExamMark;
 import com.school.erp.repository.exam.ExamMarkRepository;
@@ -51,6 +53,8 @@ public class ExamReportCardService {
     private final SectionRepository sectionRepository;
     private final StudentRepository studentRepository;
     private final ExamMarkRepository examMarkRepository;
+    private final ExamTeacherRemarkRepository teacherRemarkRepository;
+    private final ExamResultCalculator resultCalculator;
     private final com.school.erp.repository.academic.AcademicYearRepository academicYearRepository;
 
     @Autowired(required = false)
@@ -128,8 +132,9 @@ public class ExamReportCardService {
 
         return ReportCardCriteriaCountResponse.builder()
                 .studentCount(count)
-                .readyForGeneration(true)
-                .message(count + " students identified in the selected criteria. Ready for generation.")
+                .readyForGeneration(count > 0)
+                .message(count == 0 ? "No students match the selected criteria."
+                        : count + " students identified in the selected criteria.")
                 .build();
     }
 
@@ -141,26 +146,50 @@ public class ExamReportCardService {
         School school = schoolRepository.findById(schoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("School not found with id: " + schoolId));
 
-        ExamTerm term = examTermRepository.findByIdAndSchoolId(request.getTermId(), schoolId)
+        ExamTerm term = examTermRepository.lockForReportGeneration(request.getTermId(), schoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Exam term not found with id: " + request.getTermId()));
 
-        SchoolClass sc = schoolClassRepository.findById(request.getClassId())
+        SchoolClass sc = schoolClassRepository.findByIdAndSchoolId(request.getClassId(), schoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Class not found with id: " + request.getClassId()));
 
-        Section sec = (request.getSectionId() != null)
-                ? sectionRepository.findById(request.getSectionId()).orElse(null)
-                : null;
+        Section sec = request.getSectionId() == null ? null
+                : sectionRepository.findByIdAndSchoolId(request.getSectionId(), schoolId)
+                        .filter(section -> sc.getId().equals(section.getSchoolClass().getId()))
+                        .orElseThrow(() -> new BadRequestException("Section is outside the selected class"));
 
-        ExamSetup setup = (request.getExamSetupId() != null)
-                ? examSetupRepository.findByIdAndSchoolId(request.getExamSetupId(), schoolId).orElse(null)
-                : null;
+        String mode = request.getMode() == null ? "TERM_WISE" : request.getMode();
+        boolean examWise = "EXAM_WISE".equals(mode);
+        if ((!examWise && !"TERM_WISE".equals(mode)) || examWise != (request.getExamSetupId() != null)) {
+            throw new BadRequestException("Select an examination for exam-wise generation only");
+        }
+        ExamSetup setup = !examWise ? null
+                : examSetupRepository.findByIdAndSchoolId(request.getExamSetupId(), schoolId)
+                        .filter(exam -> term.getId().equals(exam.getTerm().getId()))
+                        .orElseThrow(() -> new BadRequestException("Examination is outside the selected term"));
 
-        List<Student> students = (sec != null)
-                ? studentRepository.findBySchoolIdAndSchoolClassIdAndSectionId(schoolId, sc.getId(), sec.getId())
-                : studentRepository.findBySchoolIdAndSchoolClassId(schoolId, sc.getId());
+        List<Student> students = sec == null
+                ? studentRepository.findBySchoolIdAndSchoolClassId(schoolId, sc.getId())
+                : studentRepository.findBySchoolIdAndSchoolClassIdAndSectionId(schoolId, sc.getId(), sec.getId());
+        ExamResultCalculator.Scale scale = resultCalculator.loadScale(schoolId, sc.getName());
+        List<Long> studentIds = students.stream().map(Student::getId).toList();
+        List<ExamMark> marks = studentIds.isEmpty() ? List.of() : examWise
+                ? examMarkRepository.findBySchoolIdAndExamSetupIdAndStudentIdIn(schoolId, setup.getId(), studentIds)
+                : examMarkRepository.findBySchoolIdAndExamSetupTermIdAndStudentIdIn(schoolId, term.getId(), studentIds);
+        Map<Long, List<ExamMark>> marksByStudent = marks.stream()
+                .collect(Collectors.groupingBy(mark -> mark.getStudent().getId()));
+        Map<Long, List<SubjectMarkInfo>> results = new java.util.LinkedHashMap<>();
+        for (Student student : students) {
+            List<SubjectMarkInfo> subjects = scale.subjects(marksByStudent.getOrDefault(student.getId(), List.of()));
+            if (!subjects.isEmpty()) {
+                results.put(student.getId(), subjects);
+            }
+        }
 
-        int totalCount = students.isEmpty() ? 42 : students.size();
-        int processedCount = totalCount;
+        int totalCount = students.size();
+        int processedCount = results.size();
+        if (processedCount == 0) {
+            return generationStatus(totalCount, 0);
+        }
 
         String batchName = sc.getName() + (sec != null ? " - Sec " + sec.getName() : "");
         ExamReportCardBatch batch = new ExamReportCardBatch();
@@ -170,7 +199,7 @@ public class ExamReportCardService {
         batch.setExamSetup(setup);
         batch.setSchoolClass(sc);
         batch.setSection(sec);
-        batch.setGenerationMode(request.getMode() != null ? request.getMode() : "TERM_WISE");
+        batch.setGenerationMode(mode);
         batch.setTemplateName(request.getTemplateName() != null ? request.getTemplateName() : "Classic CBSE Standard");
         batch.setTotalCount(totalCount);
         batch.setProcessedCount(processedCount);
@@ -179,68 +208,65 @@ public class ExamReportCardService {
         batch.setCompletedAt(LocalDateTime.now());
         ExamReportCardBatch savedBatch = examReportCardBatchRepository.save(batch);
 
-        for (Student s : students) {
-            ExamReportCard card = examReportCardRepository
-                    .findBySchoolIdAndTermIdAndStudentIdAndGenerationMode(schoolId, term.getId(), s.getId(), batch.getGenerationMode())
-                    .orElseGet(() -> {
-                        ExamReportCard c = new ExamReportCard();
-                        c.setSchool(school);
-                        c.setTerm(term);
-                        c.setExamSetup(setup);
-                        c.setSchoolClass(sc);
-                        c.setSection(sec);
-                        c.setStudent(s);
-                        c.setGenerationMode(batch.getGenerationMode());
-                        return c;
-                    });
+        for (Student student : students) {
+            List<SubjectMarkInfo> subjects = results.get(student.getId());
+            if (subjects == null) continue;
 
+            var existing = examWise
+                    ? examReportCardRepository.findBySchoolIdAndTermIdAndStudentIdAndGenerationModeAndExamSetupId(
+                            schoolId, term.getId(), student.getId(), mode, setup.getId())
+                    : examReportCardRepository.findBySchoolIdAndTermIdAndStudentIdAndGenerationMode(
+                            schoolId, term.getId(), student.getId(), mode);
+            ExamReportCard card = existing.orElseGet(ExamReportCard::new);
+            card.setSchool(school);
+            card.setTerm(term);
+            card.setExamSetup(setup);
+            card.setSchoolClass(sc);
+            card.setSection(sec != null ? sec : student.getSectionId() == null ? null
+                    : sectionRepository.findByIdAndSchoolId(student.getSectionId(), schoolId).orElse(null));
+            card.setStudent(student);
+            card.setGenerationMode(mode);
             card.setTemplateName(batch.getTemplateName());
-            card.setTotalMarks(new BigDecimal("88.00"));
-            card.setMaxMarks(new BigDecimal("100.00"));
-            card.setPercentage(new BigDecimal("88.00"));
-            card.setGrade("A");
-            card.setDivision("First Division");
+            BigDecimal total = subjects.stream().map(SubjectMarkInfo::getObtainedMarks)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal max = subjects.stream().map(SubjectMarkInfo::getMaxMarks)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal percentage = ExamResultCalculator.percentage(total, max);
+            card.setTotalMarks(total);
+            card.setMaxMarks(max);
+            card.setPercentage(percentage);
+            card.setGrade(scale.grade(percentage));
+            card.setDivision(scale.division(percentage));
+            card.setSubjectSnapshot(subjects);
+            card.setTeacherRemarks(teacherRemarkRepository
+                    .findBySchoolIdAndTermIdAndStudentId(schoolId, term.getId(), student.getId())
+                    .map(ExamTeacherRemark::getTeacherRemarks).orElse(null));
             card.setStatus("GENERATED");
             card.setBatchId(savedBatch.getId());
-            card.setFileUrl("/api/v1/downloads/report-cards/student_" + s.getId() + ".pdf");
+            card.setFileUrl(null);
             examReportCardRepository.save(card);
-        }
 
-        if (notificationService != null) {
-            String examLabel = setup != null ? setup.getName() : term.getName();
-            notificationService.notifyClassAndSection(
-                    schoolId,
-                    sc.getId(),
-                    sec != null ? sec.getId() : null,
-                    true,
-                    true,
-                    true,
-                    NotificationType.EXAM_RESULT_PUBLISHED,
-                    NotificationPriority.HIGH,
-                    "Exam Results Published: " + examLabel,
-                    "Report cards for " + examLabel + " (" + batchName + ") have been published and are ready to view.",
-                    "/exams/report-cards",
-                    "View Report Card",
-                    "EXAM_REPORT_CARD_BATCH",
-                    String.valueOf(savedBatch.getId()),
-                    Map.of(
-                            "batchId", savedBatch.getId(),
-                            "termId", term.getId(),
-                            "termName", term.getName(),
-                            "classId", sc.getId(),
-                            "className", sc.getName()
-                    )
-            );
+            if (notificationService != null) {
+                String examLabel = examWise ? setup.getName() : term.getName();
+                notificationService.notifyStudentAndParents(schoolId, student,
+                        NotificationType.EXAM_RESULT_PUBLISHED, NotificationPriority.HIGH,
+                        "Exam Results Published", "Your report card for " + examLabel + " is now published.",
+                        "/app/student-portal-exams", "View Report Card", "EXAM_REPORT_CARD",
+                        String.valueOf(card.getId()), Map.of("termId", term.getId()));
+            }
         }
+        return generationStatus(totalCount, processedCount);
+    }
 
+    private ReportCardQueueStatusResponse generationStatus(int totalCount, int processedCount) {
         return ReportCardQueueStatusResponse.builder()
                 .batchName("Batch Processing")
-                .progressPercent(new BigDecimal("100.00"))
-                .processedCount(totalCount)
+                .progressPercent(processedCount == 0 ? BigDecimal.ZERO : new BigDecimal("100.00"))
+                .processedCount(processedCount)
                 .totalCount(totalCount)
                 .status("COMPLETED")
                 .realTimeUpdate(true)
-                .description(totalCount + " of " + totalCount + " reports generated successfully...")
+                .description(processedCount + " of " + totalCount + " reports generated successfully.")
                 .build();
     }
 
@@ -299,8 +325,8 @@ public class ExamReportCardService {
         Long schoolId = authContextService.resolveSchoolId(rawSchoolId);
         List<ExamReportCard> cards = examReportCardRepository.findBySchoolIdAndStudentId(schoolId, studentId);
 
-        if (!cards.isEmpty()) {
-            return cards.stream()
+        return cards.stream()
+                    .filter(c -> "GENERATED".equals(c.getStatus()) || "ISSUED".equals(c.getStatus()))
                     .filter(c -> {
                         if (requestedAcademicYearId != null) {
                             com.school.erp.entity.academic.AcademicYear ay = resolveAcademicYear(c.getTerm(), schoolId);
@@ -314,167 +340,52 @@ public class ExamReportCardService {
                         }
                         return true;
                     })
-                    .map(c -> {
-                com.school.erp.entity.academic.AcademicYear ay = resolveAcademicYear(c.getTerm(), schoolId);
-                Long ayId = ay != null ? ay.getId() : null;
-                String ayName = ay != null ? (ay.getDisplayName() != null ? ay.getDisplayName() : ay.getName()) : "Current Session";
-                boolean isCurrent = ay != null ? "ACTIVE".equalsIgnoreCase(ay.getStatus()) : true;
-                Long termId = c.getTerm() != null ? c.getTerm().getId() : null;
-
-                List<ExamMark> marks = c.getExamSetup() != null
-                        ? examMarkRepository.findBySchoolIdAndExamSetupIdAndStudentId(schoolId, c.getExamSetup().getId(), studentId)
-                        : examMarkRepository.findBySchoolIdAndExamSetupTermIdAndStudentId(schoolId, c.getTerm().getId(), studentId);
-
-                List<SubjectMarkInfo> subjectInfos = marks.stream().map(m -> SubjectMarkInfo.builder()
-                        .subjectName(m.getSubject().getName())
-                        .obtainedMarks(m.getMarksObtained() != null ? m.getMarksObtained() : BigDecimal.ZERO)
-                        .maxMarks(m.getExamSubjectConfig() != null && m.getExamSubjectConfig().getMaxMarks() != null
-                                ? m.getExamSubjectConfig().getMaxMarks() : new BigDecimal("100.00"))
-                        .grade(getGradeFromPercentage(
-                                m.getMarksObtained() != null ? m.getMarksObtained() : BigDecimal.ZERO,
-                                m.getExamSubjectConfig() != null && m.getExamSubjectConfig().getMaxMarks() != null
-                                        ? m.getExamSubjectConfig().getMaxMarks() : new BigDecimal("100.00")))
-                        .build()).toList();
-
-                return StudentReportCardResponse.builder()
-                        .id(c.getId())
-                        .studentId(c.getStudent().getId())
-                        .studentName(c.getStudent().getName())
-                        .rollNo(c.getStudent().getRollNumber())
-                        .admissionNo(c.getStudent().getAdmissionNo())
-                        .className(c.getSchoolClass().getName())
-                        .sectionName(c.getSection() != null ? c.getSection().getName() : "")
-                        .termName(c.getTerm().getName())
-                        .academicYearId(ayId)
-                        .academicYearName(ayName)
-                        .termId(termId)
-                        .isCurrentYear(isCurrent)
-                        .mode(c.getGenerationMode())
-                        .templateName(c.getTemplateName())
-                        .totalMarks(c.getTotalMarks())
-                        .maxMarks(c.getMaxMarks())
-                        .percentage(c.getPercentage())
-                        .grade(c.getGrade())
-                        .division(c.getDivision())
-                        .status(c.getStatus())
-                        .fileUrl(c.getFileUrl())
-                        .subjects(subjectInfos)
-                        .build();
-            }).collect(Collectors.toList());
-        }
-
-        // If no pre-generated cards exist, dynamically aggregate student's marks by ExamSetup
-        List<ExamMark> studentMarks = examMarkRepository.findBySchoolIdAndStudentIdWithDetails(schoolId, studentId);
-        if (studentMarks.isEmpty()) {
-            return List.of();
-        }
-
-        Map<Long, List<ExamMark>> marksBySetup = studentMarks.stream()
-                .filter(m -> m.getExamSetup() != null)
-                .collect(Collectors.groupingBy(m -> m.getExamSetup().getId()));
-
-        Student student = studentMarks.get(0).getStudent();
-        List<StudentReportCardResponse> computedCards = new ArrayList<>();
-
-        for (Map.Entry<Long, List<ExamMark>> entry : marksBySetup.entrySet()) {
-            List<ExamMark> setupMarks = entry.getValue();
-            if (setupMarks.isEmpty()) continue;
-
-            ExamSetup setup = setupMarks.get(0).getExamSetup();
-            ExamTerm term = setup.getTerm();
-            com.school.erp.entity.academic.AcademicYear ay = resolveAcademicYear(term, schoolId);
-            Long ayId = ay != null ? ay.getId() : null;
-
-            if (requestedAcademicYearId != null && (ayId == null || !requestedAcademicYearId.equals(ayId))) {
-                continue;
-            }
-            if (requestedTermId != null && (term == null || !requestedTermId.equals(term.getId()))) {
-                continue;
-            }
-            if (requestedExamSetupId != null && (setup.getId() == null || !requestedExamSetupId.equals(setup.getId()))) {
-                continue;
-            }
-
-            String ayName = ay != null ? (ay.getDisplayName() != null ? ay.getDisplayName() : ay.getName()) : "Current Session";
-            boolean isCurrent = ay != null ? "ACTIVE".equalsIgnoreCase(ay.getStatus()) : true;
-            Long termId = term != null ? term.getId() : null;
-
-            BigDecimal totalObtained = BigDecimal.ZERO;
-            BigDecimal totalMax = BigDecimal.ZERO;
-            List<SubjectMarkInfo> subjectInfos = new ArrayList<>();
-
-            for (ExamMark m : setupMarks) {
-                BigDecimal obtained = m.getMarksObtained() != null ? m.getMarksObtained() : BigDecimal.ZERO;
-                BigDecimal max = (m.getExamSubjectConfig() != null && m.getExamSubjectConfig().getMaxMarks() != null)
-                        ? m.getExamSubjectConfig().getMaxMarks()
-                        : new BigDecimal("100.00");
-
-                totalObtained = totalObtained.add(obtained);
-                totalMax = totalMax.add(max);
-
-                subjectInfos.add(SubjectMarkInfo.builder()
-                        .subjectName(m.getSubject().getName())
-                        .obtainedMarks(obtained)
-                        .maxMarks(max)
-                        .grade(getGradeFromPercentage(obtained, max))
-                        .build());
-            }
-
-            BigDecimal percentage = BigDecimal.ZERO;
-            if (totalMax.compareTo(BigDecimal.ZERO) > 0) {
-                percentage = totalObtained.multiply(new BigDecimal("100")).divide(totalMax, 2, RoundingMode.HALF_UP);
-            }
-
-            String grade = getGradeFromPercentage(totalObtained, totalMax);
-            String division = getDivisionFromPercentage(percentage);
-            String status = percentage.compareTo(new BigDecimal("40.00")) >= 0 ? "PASS" : "FAIL";
-
-            computedCards.add(StudentReportCardResponse.builder()
-                    .id(setup.getId())
-                    .studentId(student.getId())
-                    .studentName(student.getName())
-                    .rollNo(student.getRollNumber())
-                    .admissionNo(student.getAdmissionNo())
-                    .className(student.getSchoolClass() != null ? student.getSchoolClass().getName() : "")
-                    .sectionName(student.getSectionId() != null ? ("Section " + student.getSectionId()) : "")
-                    .termName(term != null ? term.getName() : setup.getName())
-                    .academicYearId(ayId)
-                    .academicYearName(ayName)
-                    .termId(termId)
-                    .isCurrentYear(isCurrent)
-                    .mode("EXAM_WISE")
-                    .templateName("Classic CBSE Standard")
-                    .totalMarks(totalObtained)
-                    .maxMarks(totalMax)
-                    .percentage(percentage)
-                    .grade(grade)
-                    .division(division)
-                    .status(status)
-                    .fileUrl("/api/v1/downloads/report-cards/student_" + student.getId() + ".pdf")
-                    .subjects(subjectInfos)
-                    .build());
-        }
-
-        return computedCards;
+                    .map(card -> toStudentResponse(card, schoolId)).toList();
     }
 
-    private String getGradeFromPercentage(BigDecimal obtained, BigDecimal max) {
-        if (obtained == null || max == null || max.compareTo(BigDecimal.ZERO) == 0) return "N/A";
-        BigDecimal percent = obtained.multiply(new BigDecimal("100")).divide(max, 2, RoundingMode.HALF_UP);
-        if (percent.compareTo(new BigDecimal("90")) >= 0) return "A+";
-        if (percent.compareTo(new BigDecimal("80")) >= 0) return "A";
-        if (percent.compareTo(new BigDecimal("70")) >= 0) return "B+";
-        if (percent.compareTo(new BigDecimal("60")) >= 0) return "B";
-        if (percent.compareTo(new BigDecimal("50")) >= 0) return "C";
-        if (percent.compareTo(new BigDecimal("40")) >= 0) return "D";
-        return "E";
+    @Transactional(readOnly = true)
+    public StudentReportCardResponse getPublishedReportCard(Long rawSchoolId, Long studentId, Long cardId) {
+        Long schoolId = authContextService.resolveSchoolId(rawSchoolId);
+        return examReportCardRepository.findByIdAndSchoolId(cardId, schoolId)
+                .filter(card -> studentId.equals(card.getStudent().getId()))
+                .filter(card -> "GENERATED".equals(card.getStatus()) || "ISSUED".equals(card.getStatus()))
+                .map(card -> toStudentResponse(card, schoolId))
+                .orElseThrow(() -> new ResourceNotFoundException("Published report card not found"));
     }
 
-    private String getDivisionFromPercentage(BigDecimal percent) {
-        if (percent == null || percent.compareTo(BigDecimal.ZERO) == 0) return "N/A";
-        if (percent.compareTo(new BigDecimal("60")) >= 0) return "First Division";
-        if (percent.compareTo(new BigDecimal("45")) >= 0) return "Second Division";
-        if (percent.compareTo(new BigDecimal("33")) >= 0) return "Third Division";
-        return "Fail";
+    private StudentReportCardResponse toStudentResponse(ExamReportCard c, Long schoolId) {
+        var ay = resolveAcademicYear(c.getTerm(), schoolId);
+        Long ayId = ay != null ? ay.getId() : null;
+        String ayName = ay == null ? "Current Session"
+                : ay.getDisplayName() != null ? ay.getDisplayName() : ay.getName();
+        boolean isCurrent = ay == null || "ACTIVE".equalsIgnoreCase(ay.getStatus());
+        Long termId = c.getTerm().getId();
+
+        return StudentReportCardResponse.builder()
+                .id(c.getId())
+                .studentId(c.getStudent().getId())
+                .studentName(c.getStudent().getName())
+                .rollNo(c.getStudent().getRollNumber())
+                .admissionNo(c.getStudent().getAdmissionNo())
+                .className(c.getSchoolClass().getName())
+                .sectionName(c.getSection() != null ? c.getSection().getName() : "")
+                .termName(c.getTerm().getName())
+                .examName(c.getExamSetup() == null ? null : c.getExamSetup().getName())
+                .academicYearId(ayId)
+                .academicYearName(ayName)
+                .termId(termId)
+                .isCurrentYear(isCurrent)
+                .mode(c.getGenerationMode())
+                .templateName(c.getTemplateName())
+                .totalMarks(c.getTotalMarks())
+                .maxMarks(c.getMaxMarks())
+                .percentage(c.getPercentage())
+                .grade(c.getGrade())
+                .division(c.getDivision())
+                .status(c.getStatus())
+                .fileUrl("/api/v1/student/exams/results/" + c.getId() + "/pdf")
+                .teacherRemarks(c.getTeacherRemarks())
+                .subjects(c.getSubjectSnapshot() == null ? List.of() : c.getSubjectSnapshot())
+                .build();
     }
 }

@@ -14,5 +14,6 @@ public class StaffDocumentDTO {
     private Long staffId;
     private String documentType;
     private String fileName;
+    private String title;
     private String fileUrl;
 }

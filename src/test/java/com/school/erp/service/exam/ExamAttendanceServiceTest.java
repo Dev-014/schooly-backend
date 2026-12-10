@@ -122,6 +122,7 @@ class ExamAttendanceServiceTest {
                 .thenReturn(List.of(student));
         when(examScheduleRepository.findSchedulesForAttendanceSummary(1000L, 1L, 4L, 2L, 5L, 10L))
                 .thenReturn(List.of(schedule));
+        when(examScheduleRepository.lockSitting(1000L, 4L)).thenReturn(Optional.of(schedule));
         when(examAttendanceRepository.findBySchoolIdAndTermIdAndExamScheduleIdAndStudentIdIn(1000L, 1L, 4L, List.of(4L)))
                 .thenReturn(List.of());
         when(examTermRepository.findByIdAndSchoolId(1L, 1000L)).thenReturn(Optional.of(term));
@@ -138,7 +139,7 @@ class ExamAttendanceServiceTest {
 
         when(examAttendanceRepository.saveAll(any())).thenReturn(List.of(createdAttendance));
         when(examAttendanceRepository.filterAttendance(
-                eq(1000L), eq(1L), eq(2L), eq(5L), eq(4L), eq(10L), isNull(), isNull(), any(Pageable.class)
+                eq(1000L), eq(1L), eq(2L), eq(5L), eq(4L), eq(10L), isNull(), isNull(), isNull(), any(Pageable.class)
         )).thenReturn(new PageImpl<>(List.of(createdAttendance), PageRequest.of(0, 10), 1));
 
         Page<ExamAttendanceItemResponse> result = examAttendanceService.filterAttendance(

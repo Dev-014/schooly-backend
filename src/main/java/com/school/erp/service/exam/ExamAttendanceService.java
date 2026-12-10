@@ -4,8 +4,6 @@ import com.school.erp.dto.exam.BulkExamAttendanceRequest;
 import com.school.erp.dto.exam.ExamAttendanceItemResponse;
 import com.school.erp.dto.exam.ExamAttendanceRecordRequest;
 import com.school.erp.dto.exam.ExamSessionSummaryResponse;
-import com.school.erp.entity.superadmin.School;
-import com.school.erp.entity.academic.SchoolClass;
 import com.school.erp.entity.academic.Section;
 import com.school.erp.entity.student.Student;
 import com.school.erp.entity.exam.ExamAttendance;
@@ -13,6 +11,7 @@ import com.school.erp.entity.exam.ExamSchedule;
 import com.school.erp.entity.exam.ExamSetup;
 import com.school.erp.entity.exam.ExamTerm;
 import com.school.erp.exception.ResourceNotFoundException;
+import com.school.erp.exception.BadRequestException;
 import com.school.erp.repository.academic.SchoolClassRepository;
 import com.school.erp.repository.superadmin.SchoolRepository;
 import com.school.erp.repository.academic.SectionRepository;
@@ -61,6 +60,21 @@ public class ExamAttendanceService {
             String status,
             String search,
             Pageable pageable) {
+        return filterAttendance(rawSchoolId, termId, classId, sectionId, examSetupId, subjectId, null, status, search, pageable);
+    }
+
+    @Transactional
+    public Page<ExamAttendanceItemResponse> filterAttendance(
+            Long rawSchoolId,
+            Long termId,
+            Long classId,
+            Long sectionId,
+            Long examSetupId,
+            Long subjectId,
+            Long sittingId,
+            String status,
+            String search,
+            Pageable pageable) {
         Long schoolId = authContextService.resolveSchoolId(rawSchoolId);
 
         Long effectiveTermId = termId;
@@ -71,11 +85,11 @@ public class ExamAttendanceService {
         }
 
         if (effectiveTermId != null && classId != null) {
-            syncAttendanceRoster(schoolId, effectiveTermId, classId, sectionId, examSetupId, subjectId);
+            syncAttendanceRoster(schoolId, effectiveTermId, classId, sectionId, examSetupId, subjectId, sittingId);
         }
 
         Page<ExamAttendance> page = examAttendanceRepository.filterAttendance(
-                schoolId, effectiveTermId, classId, sectionId, examSetupId, subjectId, status, search, pageable);
+                schoolId, effectiveTermId, classId, sectionId, examSetupId, subjectId, sittingId, status, search, pageable);
 
         return page.map(this::mapToResponse);
     }
@@ -83,6 +97,12 @@ public class ExamAttendanceService {
     @Transactional(readOnly = true)
     public ExamSessionSummaryResponse getSessionSummary(
             Long rawSchoolId, Long termId, Long examSetupId, Long classId, Long sectionId, Long subjectId) {
+        return getSessionSummary(rawSchoolId, termId, examSetupId, classId, sectionId, subjectId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public ExamSessionSummaryResponse getSessionSummary(
+            Long rawSchoolId, Long termId, Long examSetupId, Long classId, Long sectionId, Long subjectId, Long sittingId) {
         Long schoolId = authContextService.resolveSchoolId(rawSchoolId);
 
         Long effectiveTermId = termId;
@@ -92,17 +112,34 @@ public class ExamAttendanceService {
                     .orElse(null);
         }
 
-        long present = examAttendanceRepository.countPresent(schoolId, effectiveTermId, examSetupId, classId, sectionId, subjectId);
-        long absent = examAttendanceRepository.countAbsent(schoolId, effectiveTermId, examSetupId, classId, sectionId, subjectId);
-        long leave = examAttendanceRepository.countLeave(schoolId, effectiveTermId, examSetupId, classId, sectionId, subjectId);
-        long total = examAttendanceRepository.countTotal(schoolId, effectiveTermId, examSetupId, classId, sectionId, subjectId);
+        List<ExamSchedule> schedules = examScheduleRepository.findSchedulesForAttendanceSummary(
+                schoolId, effectiveTermId, examSetupId, classId, sectionId, subjectId);
+        long present;
+        long absent;
+        long leave;
+        long total;
+        if (sittingId != null) {
+            schedules = schedules.stream().filter(sitting -> sittingId.equals(sitting.getId())).toList();
+            var counts = schedules.isEmpty() ? Map.<String, Long>of()
+                    : examAttendanceRepository.countBySitting(schoolId, sittingId, sectionId).stream()
+                            .collect(Collectors.toMap(ExamAttendanceRepository.SittingStatusCount::getStatus,
+                                    ExamAttendanceRepository.SittingStatusCount::getAmount));
+            present = counts.getOrDefault("PRESENT", 0L);
+            absent = counts.getOrDefault("ABSENT", 0L);
+            leave = counts.getOrDefault("LEAVE", 0L);
+            total = counts.values().stream().mapToLong(Long::longValue).sum();
+        } else {
+            present = examAttendanceRepository.countPresent(schoolId, effectiveTermId, examSetupId, classId, sectionId, subjectId);
+            absent = examAttendanceRepository.countAbsent(schoolId, effectiveTermId, examSetupId, classId, sectionId, subjectId);
+            leave = examAttendanceRepository.countLeave(schoolId, effectiveTermId, examSetupId, classId, sectionId, subjectId);
+            total = examAttendanceRepository.countTotal(schoolId, effectiveTermId, examSetupId, classId, sectionId, subjectId);
+        }
 
         String room = "Not Scheduled";
         String upcoming = "No Upcoming Exams";
         String examDate = null;
         String examStartTime = null;
-        
-        List<ExamSchedule> schedules = examScheduleRepository.findSchedulesForAttendanceSummary(schoolId, effectiveTermId, examSetupId, classId, sectionId, subjectId);
+
         if (!schedules.isEmpty()) {
             ExamSchedule latest = schedules.get(0);
             room = latest.getRoomNumber() != null ? latest.getRoomNumber() : "TBA";
@@ -129,41 +166,70 @@ public class ExamAttendanceService {
     public ExamAttendanceItemResponse recordAttendance(Long rawSchoolId, ExamAttendanceRecordRequest request) {
         Long schoolId = authContextService.resolveSchoolId(rawSchoolId);
 
-        School school = schoolRepository.findById(schoolId)
-                .orElseThrow(() -> new ResourceNotFoundException("School not found with id: " + schoolId));
+        return persistAttendance(resolveAttendance(schoolId, request));
+    }
 
-        Student student = studentRepository.findById(request.getStudentId())
-                .orElseThrow(() -> new ResourceNotFoundException("Student not found with id: " + request.getStudentId()));
+    private record AttendanceTarget(ExamAttendanceRecordRequest request, Student student, ExamSchedule schedule) {}
 
-        Long termId = request.getTermId();
-        if (termId == null) {
-            ExamTerm term = examTermRepository.findFirstBySchoolIdOrderByStartDateDesc(schoolId)
-                    .orElseThrow(() -> new ResourceNotFoundException("No exam term found for school"));
-            termId = term.getId();
+    private AttendanceTarget resolveAttendance(Long schoolId, ExamAttendanceRecordRequest request) {
+        Student student = studentRepository.findByIdAndSchoolId(request.getStudentId(), schoolId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student not found in this school"));
+        if (student.getSchoolClass() == null) {
+            throw new BadRequestException("Student is not assigned to a class");
         }
+        Long classId = student.getSchoolClass().getId();
+        Long sectionId = student.getSectionId();
+        ExamSchedule schedule;
+        if (request.getExamScheduleId() != null) {
+            schedule = examScheduleRepository.findByIdAndSchoolId(request.getExamScheduleId(), schoolId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Exam sitting not found in this school"));
+        } else {
+            var candidates = examScheduleRepository.findSchedulesForAttendanceSummary(schoolId, request.getTermId(),
+                    request.getExamSetupId(), classId, sectionId, request.getSubjectId()).stream()
+                    .filter(candidate -> candidate.getSection() == null
+                            || candidate.getSection().getId().equals(sectionId)).toList();
+            if (candidates.size() != 1) throw new BadRequestException("Select a specific exam sitting");
+            schedule = candidates.get(0);
+        }
+        if (!classId.equals(schedule.getSchoolClass().getId())
+                || (schedule.getSection() != null && !schedule.getSection().getId().equals(sectionId))
+                || (request.getClassId() != null && !request.getClassId().equals(classId))
+                || (request.getSectionId() != null && !request.getSectionId().equals(sectionId))
+                || (request.getExamSetupId() != null && !request.getExamSetupId().equals(schedule.getExamSetup().getId()))
+                || (request.getTermId() != null && !request.getTermId().equals(schedule.getExamSetup().getTerm().getId()))
+                || (request.getSubjectId() != null && !request.getSubjectId().equals(schedule.getSubject().getId()))) {
+            throw new BadRequestException("The selected sitting does not match this student or exam");
+        }
+        if (!List.of("PRESENT", "ABSENT", "LEAVE").contains(request.getAttendanceStatus().toUpperCase(java.util.Locale.ROOT))) {
+            throw new BadRequestException("Invalid attendance status");
+        }
+        return new AttendanceTarget(request, student, schedule);
+    }
 
-        final Long resolvedTermId = termId;
-        ExamTerm examTerm = examTermRepository.findByIdAndSchoolId(resolvedTermId, schoolId)
-                .orElseThrow(() -> new ResourceNotFoundException("Exam term not found with id: " + resolvedTermId));
-
+    private ExamAttendanceItemResponse persistAttendance(AttendanceTarget target) {
+        var request = target.request();
+        var student = target.student();
+        var schedule = target.schedule();
+        Long schoolId = schedule.getSchool().getId();
+        examScheduleRepository.lockSitting(schoolId, schedule.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Exam sitting not found in this school"));
+        var term = schedule.getExamSetup().getTerm();
         ExamAttendance attendance = examAttendanceRepository
-                .findBySchoolIdAndTermIdAndStudentId(schoolId, resolvedTermId, student.getId())
+                .findBySchoolIdAndTermIdAndStudentIdAndExamScheduleId(schoolId, term.getId(), student.getId(), schedule.getId())
                 .orElseGet(() -> {
                     ExamAttendance a = new ExamAttendance();
-                    a.setSchool(school);
-                    a.setTerm(examTerm);
+                    a.setSchool(schedule.getSchool());
+                    a.setTerm(term);
+                    a.setExamSetup(schedule.getExamSetup());
+                    a.setExamSchedule(schedule);
                     a.setStudent(student);
                     a.setSchoolClass(student.getSchoolClass());
+                    a.setRoomNumber(schedule.getRoomNumber());
                     if (student.getSectionId() != null) {
-                        a.setSection(sectionRepository.findById(student.getSectionId()).orElse(null));
+                        a.setSection(sectionRepository.findByIdAndSchoolId(student.getSectionId(), schoolId).orElse(null));
                     }
                     return a;
                 });
-
-        if (request.getExamSetupId() != null) {
-            examSetupRepository.findByIdAndSchoolId(request.getExamSetupId(), schoolId)
-                    .ifPresent(attendance::setExamSetup);
-        }
 
         if (request.getSeatAssignment() != null && !request.getSeatAssignment().isBlank()) {
             attendance.setSeatAssignment(request.getSeatAssignment());
@@ -187,14 +253,14 @@ public class ExamAttendanceService {
             Long rawSchoolId, BulkExamAttendanceRequest request) {
         Long schoolId = authContextService.resolveSchoolId(rawSchoolId);
         List<ExamAttendanceItemResponse> responses = new ArrayList<>();
-        for (ExamAttendanceRecordRequest record : request.getRecords()) {
-            responses.add(recordAttendance(schoolId, record));
-        }
+        var targets = request.getRecords().stream().map(record -> resolveAttendance(schoolId, record))
+                .sorted(java.util.Comparator.comparing(target -> target.schedule().getId())).toList();
+        targets.forEach(target -> responses.add(persistAttendance(target)));
         return responses;
     }
 
     private void syncAttendanceRoster(
-            Long schoolId, Long termId, Long classId, Long sectionId, Long examSetupId, Long subjectId) {
+            Long schoolId, Long termId, Long classId, Long sectionId, Long examSetupId, Long subjectId, Long sittingId) {
         ExamTerm term = examTermRepository.findByIdAndSchoolId(termId, schoolId).orElse(null);
         if (term == null) return;
 
@@ -204,15 +270,18 @@ public class ExamAttendanceService {
 
         if (students.isEmpty()) return;
 
-        ExamSetup setup = (examSetupId != null)
-                ? examSetupRepository.findByIdAndSchoolId(examSetupId, schoolId).orElse(null)
-                : null;
-
         List<ExamSchedule> schedules = examScheduleRepository.findSchedulesForAttendanceSummary(
                 schoolId, termId, examSetupId, classId, sectionId, subjectId);
-        ExamSchedule targetSchedule = schedules.isEmpty() ? null : schedules.get(0);
-        if (targetSchedule == null) return;
+        ExamSchedule targetSchedule = sittingId == null
+                ? (schedules.size() == 1 ? schedules.get(0) : null)
+                : schedules.stream().filter(sitting -> sittingId.equals(sitting.getId())).findFirst().orElse(null);
+        if (targetSchedule == null || examScheduleRepository.lockSitting(schoolId, targetSchedule.getId()).isEmpty()) return;
 
+        if (targetSchedule.getSection() != null) {
+            students = students.stream()
+                    .filter(student -> targetSchedule.getSection().getId().equals(student.getSectionId())).toList();
+        }
+        if (students.isEmpty()) return;
         List<Long> studentIds = students.stream().map(Student::getId).toList();
         List<ExamAttendance> existingList = examAttendanceRepository.findBySchoolIdAndTermIdAndExamScheduleIdAndStudentIdIn(
                 schoolId, termId, targetSchedule.getId(), studentIds);
@@ -228,7 +297,9 @@ public class ExamAttendanceService {
                 .collect(Collectors.toSet());
         Map<Long, com.school.erp.entity.academic.Section> sectionMap = new HashMap<>();
         if (!sectionIds.isEmpty()) {
-            sectionRepository.findAllById(sectionIds).forEach(sec -> sectionMap.put(sec.getId(), sec));
+            sectionRepository.findAllById(sectionIds).stream()
+                    .filter(sec -> schoolId.equals(sec.getSchool().getId()))
+                    .forEach(sec -> sectionMap.put(sec.getId(), sec));
         }
 
         int row = 1;
@@ -238,14 +309,14 @@ public class ExamAttendanceService {
                 ExamAttendance a = new ExamAttendance();
                 a.setSchool(term.getSchool());
                 a.setTerm(term);
-                a.setExamSetup(setup);
+                a.setExamSetup(targetSchedule.getExamSetup());
                 a.setExamSchedule(targetSchedule);
                 a.setStudent(student);
                 a.setSchoolClass(student.getSchoolClass());
                 if (student.getSectionId() != null) {
                     a.setSection(sectionMap.get(student.getSectionId()));
                 }
-                a.setRoomNumber(targetSchedule.getRoomNumber() != null ? targetSchedule.getRoomNumber() : "Room 402B");
+                a.setRoomNumber(targetSchedule.getRoomNumber());
                 a.setSeatAssignment("Row " + row + ", Seat " + seat);
                 a.setAttendanceStatus("PRESENT");
                 a.setSessionStatus("ACTIVE");
@@ -277,6 +348,7 @@ public class ExamAttendanceService {
                 .studentName(studentName)
                 .rollNo(rollNo)
                 .studentIdCode(studentIdCode)
+                .examScheduleId(a.getExamSchedule() != null ? a.getExamSchedule().getId() : null)
                 .seatAssignment(a.getSeatAssignment())
                 .attendanceStatus(a.getAttendanceStatus())
                 .initials(initials)

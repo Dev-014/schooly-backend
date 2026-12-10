@@ -68,6 +68,9 @@ class StudentExamControllerTest {
     private ExamReportCardService examReportCardService;
 
     @MockitoBean
+    private com.school.erp.service.exam.ExamPdfService examPdfService;
+
+    @MockitoBean
     private com.school.erp.repository.exam.ExamTermRepository examTermRepository;
 
     @MockitoBean

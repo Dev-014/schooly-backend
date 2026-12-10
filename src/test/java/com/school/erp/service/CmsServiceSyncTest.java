@@ -4,7 +4,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.school.erp.dto.cms.*;
 import com.school.erp.entity.auth.UserRole;
 import com.school.erp.entity.cms.*;
+import com.school.erp.entity.superadmin.School;
+import com.school.erp.exception.ForbiddenException;
+import com.school.erp.exception.ResourceNotFoundException;
 import com.school.erp.repository.cms.*;
+import com.school.erp.repository.superadmin.SchoolRepository;
 import com.school.erp.security.AuthContextHolder;
 import com.school.erp.security.AuthenticatedUser;
 import com.school.erp.service.cms.CmsService;
@@ -35,6 +39,7 @@ class CmsServiceSyncTest {
     @Mock CmsMediaRepository mediaRepository;
     @Mock CmsTestimonialRepository testimonialRepository;
     @Mock CmsSettingRepository settingRepository;
+    @Mock SchoolRepository schoolRepository;
     @Spy ObjectMapper objectMapper = new ObjectMapper();
     @InjectMocks CmsService service;
 
@@ -137,5 +142,87 @@ class CmsServiceSyncTest {
         assertEquals(7L, settings.getSchoolId());
         assertEquals("template@school.test", settings.getContactEmail());
         verify(settingRepository, never()).findFirstByOrderByIdAsc();
+    }
+
+    @Test
+    void resolvePublicSchoolBySlugChecksSubdomainThenCode() {
+        School bySubdomain = new School();
+        bySubdomain.setId(11L);
+        bySubdomain.setName("Emerald Heights");
+        bySubdomain.setCode("EHWS");
+        bySubdomain.setSubdomain("ehws");
+        when(schoolRepository.findBySubdomainIgnoreCase("ehws")).thenReturn(Optional.of(bySubdomain));
+
+        var resolved = service.resolvePublicSchoolBySlug("  ehws ");
+        assertEquals(11L, resolved.getId());
+        assertEquals("ehws", resolved.getSlug());
+
+        when(schoolRepository.findBySubdomainIgnoreCase("dps")).thenReturn(Optional.empty());
+        School byCode = new School();
+        byCode.setId(12L);
+        byCode.setName("DPS Indore");
+        byCode.setCode("DPS");
+        when(schoolRepository.findByCodeIgnoreCase("dps")).thenReturn(Optional.of(byCode));
+
+        var resolvedByCode = service.resolvePublicSchoolBySlug("dps");
+        assertEquals(12L, resolvedByCode.getId());
+        assertEquals("dps", resolvedByCode.getSlug());
+
+        when(schoolRepository.findBySubdomainIgnoreCase("unknown")).thenReturn(Optional.empty());
+        when(schoolRepository.findByCodeIgnoreCase("unknown")).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> service.resolvePublicSchoolBySlug("unknown"));
+    }
+
+    @Test
+    void updateSettingsValidatesSupportedThemesAndEnforcesSchoolScope() {
+        AuthContextHolder.set(new AuthenticatedUser(99L, 7L, UserRole.ADMIN));
+        assertThrows(ForbiddenException.class, () ->
+                service.updateSettings(8L, CmsSettingDto.builder().activeThemeId(2).build()));
+
+        assertThrows(IllegalArgumentException.class, () ->
+                service.updateSettings(7L, CmsSettingDto.builder().activeThemeId(4).build()));
+
+        when(settingRepository.findFirstBySchoolIdOrderByIdAsc(7L)).thenReturn(Optional.empty());
+        when(settingRepository.save(any())).thenAnswer(call -> call.getArgument(0));
+        CmsSettingDto saved = service.updateSettings(7L, CmsSettingDto.builder().activeThemeId(2).build());
+        assertEquals(7L, saved.getSchoolId());
+        assertEquals(2, saved.getActiveThemeId());
+    }
+
+    @Test
+    void emptyHeaderAutoSeedsDefaultItemsAndEnforcesMaxTopLevelLimit() {
+        CmsMenuGroup emptyHeader = CmsMenuGroup.builder().id(50L).schoolId(7L).title("Header").build();
+        when(menuGroupRepository.findBySchoolIdOrderByIdAsc(7L)).thenReturn(List.of(emptyHeader));
+        when(menuItemRepository.findByMenuGroupIdOrderBySortOrderAscIdAsc(50L))
+                .thenReturn(List.of())
+                .thenReturn(List.of(
+                        CmsMenuItem.builder().id(1L).menuGroupId(50L).title("Home").url("/").build(),
+                        CmsMenuItem.builder().id(2L).menuGroupId(50L).title("About").url("#about").build()
+                ));
+
+        var groups = service.getAllMenus(7L, null);
+        verify(menuItemRepository).saveAll(argThat((Iterable<CmsMenuItem> items) -> {
+            int count = 0;
+            for (CmsMenuItem ignored : items) count++;
+            return count == 6;
+        }));
+        assertEquals(1, groups.size());
+        assertEquals(2, groups.get(0).getItems().size());
+
+        when(menuGroupRepository.findById(50L)).thenReturn(Optional.of(emptyHeader));
+        List<CmsMenuItem> sevenTopLevel = List.of(
+                CmsMenuItem.builder().id(1L).build(), CmsMenuItem.builder().id(2L).build(),
+                CmsMenuItem.builder().id(3L).build(), CmsMenuItem.builder().id(4L).build(),
+                CmsMenuItem.builder().id(5L).build(), CmsMenuItem.builder().id(6L).build(),
+                CmsMenuItem.builder().id(7L).build()
+        );
+        when(menuItemRepository.findByMenuGroupIdOrderBySortOrderAscIdAsc(50L)).thenReturn(sevenTopLevel);
+        assertThrows(IllegalArgumentException.class, () ->
+                service.addMenuItem(50L, CmsMenuDto.MenuItemDto.builder().title("Eighth").url("/8").build()));
+
+        when(menuItemRepository.existsById(1L)).thenReturn(true);
+        service.deleteMenuItem(1L);
+        verify(menuItemRepository).deleteById(1L);
+        verify(menuGroupRepository, never()).deleteById(any());
     }
 }

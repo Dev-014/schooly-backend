@@ -29,6 +29,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import com.school.erp.service.exam.ExamPdfService;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.ArrayList;
@@ -49,6 +53,7 @@ public class StudentExamController {
     private final ExamSetupRepository examSetupRepository;
     private final ExamApplicabilityRepository examApplicabilityRepository;
     private final ExamScheduleRepository examScheduleRepository;
+    private final ExamPdfService examPdfService;
 
     private Student resolveTargetStudent(AuthenticatedUser user, Long requestedStudentId) {
         if (user.role() == UserRole.PARENT) {
@@ -71,23 +76,22 @@ public class StudentExamController {
             if (students.isEmpty()) {
                 throw new ResourceNotFoundException("Student record not found for the logged-in user");
             }
-            return students.get(0);
+            Student student = students.stream()
+                    .filter(candidate -> user.schoolId() == null || candidate.getSchool() != null
+                            && user.schoolId().equals(candidate.getSchool().getId()))
+                    .findFirst().orElseThrow(() -> new ResourceNotFoundException("Student record not found"));
+            if (requestedStudentId != null && !requestedStudentId.equals(student.getId())
+                    && !requestedStudentId.equals(user.userId())) {
+                throw new UnauthorizedException("You do not have access to this student's records");
+            }
+            return student;
         }
 
-        // Staff / Admin impersonation or viewing
-        if (requestedStudentId != null) {
-            java.util.Optional<Student> studentOpt = studentRepository.findById(requestedStudentId);
-            if (studentOpt.isPresent()) {
-                return studentOpt.get();
-            }
-            List<Student> byUserId = studentRepository.findByUserId(requestedStudentId);
-            if (!byUserId.isEmpty()) {
-                return byUserId.get(0);
-            }
-            throw new ResourceNotFoundException("Student not found with id: " + requestedStudentId);
+        if (requestedStudentId == null || user.schoolId() == null) {
+            throw new UnauthorizedException("Select a school and student to view exam records");
         }
-
-        throw new IllegalArgumentException("studentId parameter is required for staff or admin roles");
+        return studentRepository.findByIdAndSchoolId(requestedStudentId, user.schoolId())
+                .orElseThrow(() -> new ResourceNotFoundException("Student not found in the selected school"));
     }
 
     @GetMapping("/timetable")
@@ -234,5 +238,38 @@ public class StudentExamController {
         return ResponseEntity.ok(ApiResponse.success(
                 examReportCardService.getStudentReportCards(schoolId, student.getId(), academicYearId, termId, examSetupId),
                 "Report cards retrieved successfully"));
+    }
+    @GetMapping("/admit-card/pdf")
+    @PermissionRequired({"student.exams.admit_card.view", "exams_results.exam_schedule_student.view"})
+    public ResponseEntity<byte[]> downloadAdmitCard(
+            @RequestParam(required = false) Long examSetupId,
+            @RequestParam(required = false) Long studentId) {
+        Student student = resolveTargetStudent(authContextService.requireCurrentUser(), studentId);
+        Long schoolId = student.getSchool().getId();
+        Long examId = examSetupId != null ? examSetupId
+                : examAdmitCardService.resolveDefaultExamSetupId(schoolId, student);
+        AdmitCardPreviewResponse card = examAdmitCardService.getPreview(schoolId, examId, student.getId());
+        if (!"GENERATED".equals(card.getStatus()) && !"RELEASED".equals(card.getStatus())) {
+            throw new ResourceNotFoundException("Admit card has not been generated");
+        }
+        return pdf("admit-card.pdf", examPdfService.admitCard(card));
+    }
+
+    @GetMapping("/results/{cardId}/pdf")
+    @PermissionRequired({"student.exams.results.view", "exams_results.report_card.view", "exams_results.exam_schedule_student.view"})
+    public ResponseEntity<byte[]> downloadReportCard(@PathVariable Long cardId,
+            @RequestParam(required = false) Long studentId) {
+        Student student = resolveTargetStudent(authContextService.requireCurrentUser(), studentId);
+        StudentReportCardResponse card = examReportCardService
+                .getPublishedReportCard(student.getSchool().getId(), student.getId(), cardId);
+        return pdf("report-card.pdf", examPdfService.reportCard(card));
+    }
+
+    private ResponseEntity<byte[]> pdf(String filename, byte[] data) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + filename)
+                .body(data);
     }
 }

@@ -27,4 +27,7 @@ public interface ExamTermRepository extends JpaRepository<ExamTerm, Long> {
 
     @Query("SELECT COUNT(e) FROM ExamSetup e WHERE e.term.id = :termId")
     long countExamsByTermId(@Param("termId") Long termId);
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT t FROM ExamTerm t WHERE t.id = :termId AND t.school.id = :schoolId")
+    Optional<ExamTerm> lockForReportGeneration(Long termId, Long schoolId);
 }

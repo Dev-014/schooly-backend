@@ -35,6 +35,7 @@ public interface ExamAttendanceRepository extends JpaRepository<ExamAttendance, 
            "AND (:sectionId IS NULL OR a.section.id = :sectionId) " +
            "AND (:examSetupId IS NULL OR a.examSetup.id = :examSetupId) " +
            "AND (:subjectId IS NULL OR a.examSchedule.subject.id = :subjectId) " +
+           "AND (:sittingId IS NULL OR a.examSchedule.id = :sittingId) " +
            "AND (:status IS NULL OR a.attendanceStatus = CAST(:status AS string)) " +
            "AND (:search IS NULL OR LOWER(s.name) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) " +
            "OR LOWER(s.rollNumber) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) " +
@@ -46,6 +47,7 @@ public interface ExamAttendanceRepository extends JpaRepository<ExamAttendance, 
            "AND (:sectionId IS NULL OR a.section.id = :sectionId) " +
            "AND (:examSetupId IS NULL OR a.examSetup.id = :examSetupId) " +
            "AND (:subjectId IS NULL OR a.examSchedule.subject.id = :subjectId) " +
+           "AND (:sittingId IS NULL OR a.examSchedule.id = :sittingId) " +
            "AND (:status IS NULL OR a.attendanceStatus = CAST(:status AS string)) " +
            "AND (:search IS NULL OR LOWER(a.student.name) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) " +
            "OR LOWER(a.student.rollNumber) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) " +
@@ -57,9 +59,20 @@ public interface ExamAttendanceRepository extends JpaRepository<ExamAttendance, 
             @Param("sectionId") Long sectionId,
             @Param("examSetupId") Long examSetupId,
             @Param("subjectId") Long subjectId,
+            @Param("sittingId") Long sittingId,
             @Param("status") String status,
             @Param("search") String search,
             Pageable pageable);
+
+    @Query("SELECT a.attendanceStatus AS status, COUNT(a) AS amount FROM ExamAttendance a "
+            + "WHERE a.school.id = :schoolId AND a.examSchedule.id = :sittingId "
+            + "AND (:sectionId IS NULL OR a.section.id = :sectionId) GROUP BY a.attendanceStatus")
+    List<SittingStatusCount> countBySitting(Long schoolId, Long sittingId, Long sectionId);
+
+    interface SittingStatusCount {
+        String getStatus();
+        long getAmount();
+    }
 
     @Query("SELECT a FROM ExamAttendance a " +
            "WHERE a.school.id = :schoolId " +

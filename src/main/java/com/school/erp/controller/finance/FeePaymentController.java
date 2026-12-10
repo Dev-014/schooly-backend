@@ -4,6 +4,8 @@ import com.school.erp.api.ApiResponse;
 import com.school.erp.dto.payment.*;
 import com.school.erp.security.AuthContextHolder;
 import com.school.erp.security.AuthenticatedUser;
+import com.school.erp.security.PermissionRequired;
+import com.school.erp.exception.ForbiddenException;
 import com.school.erp.service.finance.FeePaymentService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
@@ -23,7 +25,9 @@ public class FeePaymentController {
     }
 
     @PostMapping
+    @PermissionRequired("fees.fee_invoice.edit")
     public ResponseEntity<ApiResponse<PaymentResponse>> processPayment(@Valid @RequestBody FeePaymentRequest request) {
+        requireActiveSchool(request.getSchoolId());
         return ResponseEntity.status(HttpStatus.CREATED).body(
                 ApiResponse.success(feePaymentService.processPayment(request), "Payment processed successfully")
         );
@@ -89,15 +93,18 @@ public class FeePaymentController {
     }
 
     @GetMapping("/pending-verifications")
+    @PermissionRequired("fees.fee_invoice.edit")
     public ResponseEntity<ApiResponse<Page<PaymentResponse>>> getPendingVerifications(
             @RequestParam Long schoolId,
             Pageable pageable) {
+        requireActiveSchool(schoolId);
         return ResponseEntity.ok(
                 ApiResponse.success(feePaymentService.getPendingVerifications(schoolId, pageable), "Pending verifications fetched successfully")
         );
     }
 
     @PatchMapping("/{paymentId}/verify-offline")
+    @PermissionRequired("fees.fee_invoice.edit")
     public ResponseEntity<ApiResponse<PaymentResponse>> verifyOfflinePayment(
             @PathVariable Long paymentId,
             @Valid @RequestBody OfflinePaymentVerificationRequest request) {
@@ -107,6 +114,13 @@ public class FeePaymentController {
         return ResponseEntity.ok(
                 ApiResponse.success(feePaymentService.verifyOfflinePayment(paymentId, request, userId), "Offline payment verification completed")
         );
+    }
+
+    private void requireActiveSchool(Long schoolId) {
+        AuthenticatedUser user = AuthContextHolder.get();
+        if (schoolId == null || user == null || !schoolId.equals(user.schoolId())) {
+            throw new ForbiddenException("Fee collection requires the active school");
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────

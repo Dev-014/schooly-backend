@@ -1,5 +1,6 @@
 package com.school.erp.dto.hr;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -15,6 +16,7 @@ public class StaffDocumentRequest {
     private String documentType;
 
     @NotBlank(message = "File name is required")
+    @JsonAlias("title")
     private String fileName;
 
     @NotBlank(message = "File URL is required")

@@ -34,6 +34,7 @@ public class ExamReportService {
     private final ExamMarkRepository examMarkRepository;
     private final StudentRepository studentRepository;
     private final SchoolClassRepository schoolClassRepository;
+    private final ExamResultCalculator resultCalculator;
 
     @Transactional(readOnly = true)
     public ExamReportAnalyticsResponse getAnalytics(
@@ -265,35 +266,21 @@ public class ExamReportService {
         Map<Long, List<ExamMark>> marksByStudent = allMarks.stream()
                 .collect(Collectors.groupingBy(m -> m.getStudent().getId()));
 
+        Map<String, ExamResultCalculator.Scale> scales = new java.util.HashMap<>();
         for (Student s : students) {
-            List<SubjectMarkInfo> subjectMarks = new ArrayList<>();
-            List<ExamMark> marks = marksByStudent.getOrDefault(s.getId(), List.of());
+            String className = s.getSchoolClass() == null ? null : s.getSchoolClass().getName();
+            ExamResultCalculator.Scale scale = scales.computeIfAbsent(className,
+                    name -> resultCalculator.loadScale(schoolId, name));
+            List<SubjectMarkInfo> subjectMarks = scale.subjects(marksByStudent.getOrDefault(s.getId(), List.of())
+                    .stream().filter(mark -> subjectId == null || subjectId.equals(mark.getSubject().getId())).toList());
+            BigDecimal obtainedTotal = subjectMarks.stream().map(SubjectMarkInfo::getObtainedMarks)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal maxTotal = subjectMarks.stream().map(SubjectMarkInfo::getMaxMarks)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal percentage = ExamResultCalculator.percentage(obtainedTotal, maxTotal);
 
-            BigDecimal obtainedTotal = BigDecimal.ZERO;
-            BigDecimal maxTotal = BigDecimal.ZERO;
-
-            for(ExamMark m : marks) {
-                BigDecimal obtained = m.getMarksObtained() != null ? m.getMarksObtained() : BigDecimal.ZERO;
-                BigDecimal max = m.getExamSubjectConfig() != null && m.getExamSubjectConfig().getMaxMarks() != null 
-                        ? m.getExamSubjectConfig().getMaxMarks() : new BigDecimal("100.00");
-                
-                obtainedTotal = obtainedTotal.add(obtained);
-                maxTotal = maxTotal.add(max);
-
-                subjectMarks.add(SubjectMarkInfo.builder()
-                        .subjectName(m.getSubject().getName())
-                        .obtainedMarks(obtained)
-                        .maxMarks(max)
-                        .grade(getGradeFromPercentage(obtained, max))
-                        .build());
-            }
-
-            BigDecimal percentage = BigDecimal.ZERO;
-            if (maxTotal.compareTo(BigDecimal.ZERO) > 0) {
-                percentage = obtainedTotal.multiply(new BigDecimal("100")).divide(maxTotal, 2, RoundingMode.HALF_UP);
-            }
-
-            String status = (percentage.compareTo(new BigDecimal("40.00")) >= 0) ? "PASS" : "FAIL";
+            String status = subjectMarks.isEmpty() ? "PENDING"
+                    : percentage.compareTo(BigDecimal.valueOf(40)) >= 0 ? "PASS" : "FAIL";
             if ("FAIL_STUDENT".equalsIgnoreCase(reportType) && !"FAIL".equals(status)) {
                 continue;
             }
@@ -305,13 +292,14 @@ public class ExamReportService {
                     .studentId(s.getId())
                     .rollNo(s.getRollNumber() != null ? s.getRollNumber() : "-")
                     .studentName(s.getName())
+                    .admissionNo(s.getAdmissionNo())
                     .initials(getInitials(s.getName()))
                     .theoryMarks(displayTotal)
                     .practicalMarks(BigDecimal.ZERO)
                     .totalMarks(displayTotal)
-                    .grade(getGradeFromPercentage(obtainedTotal, maxTotal))
+                    .grade(subjectMarks.isEmpty() ? "N/A" : scale.grade(percentage))
                     .percentage(percentage)
-                    .division(getDivisionFromPercentage(percentage))
+                    .division(subjectMarks.isEmpty() ? "N/A" : scale.division(percentage))
                     .subjects(subjectMarks)
                     .status(status)
                     .build());
@@ -358,11 +346,4 @@ public class ExamReportService {
         return "E";
     }
 
-    private String getDivisionFromPercentage(BigDecimal percent) {
-        if (percent == null || percent.compareTo(BigDecimal.ZERO) == 0) return "N/A";
-        if (percent.compareTo(new BigDecimal("60")) >= 0) return "First Division";
-        if (percent.compareTo(new BigDecimal("45")) >= 0) return "Second Division";
-        if (percent.compareTo(new BigDecimal("33")) >= 0) return "Third Division";
-        return "Fail";
-    }
 }

@@ -165,10 +165,12 @@ public class RazorpayGatewayService {
         if (orderId == null || orderId.isBlank() || paymentId == null || paymentId.isBlank() || signature == null || signature.isBlank()) {
             return false;
         }
-        if (isSandbox()) {
+        if (isSandbox() && (orderId.startsWith("order_sim_") || orderId.startsWith("order_sub_sim_"))
+                && paymentId.startsWith("pay_sim_") && signature.startsWith("mock_sig")) {
             log.info("[SANDBOX] Auto-validating simulated signature for orderId={}, paymentId={}", orderId, paymentId);
             return true;
         }
+        if (isPlaceholderKey(keyId) || "placeholder_secret".equals(keySecret)) return false;
 
         try {
             JSONObject options = new JSONObject();
@@ -183,6 +185,21 @@ public class RazorpayGatewayService {
         }
     }
 
+    public boolean isCapturedPlatformPayment(String orderId, String paymentId, BigDecimal amount) {
+        if (isSandbox() && orderId.startsWith("order_sub_sim_")) return paymentId.startsWith("pay_sim_");
+        if (!paymentId.matches("pay_[A-Za-z0-9]{1,80}") || isPlaceholderKey(keyId)) return false;
+        try {
+            JSONObject payment = getClient().payments.fetch(paymentId).toJson();
+            return "captured".equals(payment.optString("status"))
+                    && paymentId.equals(payment.optString("id"))
+                    && orderId.equals(payment.optString("order_id"))
+                    && amount.movePointRight(2).longValueExact() == payment.optLong("amount", -1)
+                    && "INR".equals(payment.optString("currency"));
+        } catch (RazorpayException e) {
+            return false;
+        }
+    }
+
     /**
      * Verifies incoming webhook signature.
      */
@@ -191,6 +208,9 @@ public class RazorpayGatewayService {
             return true;
         }
 
+        if ("placeholder_webhook_secret".equals(webhookSecret) || webhookSecret == null || webhookSecret.isBlank()) {
+            return false;
+        }
         try {
             return Utils.verifyWebhookSignature(payload, signature, webhookSecret);
         } catch (RazorpayException e) {

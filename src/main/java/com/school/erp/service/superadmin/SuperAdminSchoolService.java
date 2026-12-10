@@ -30,7 +30,6 @@ public class SuperAdminSchoolService {
             "INVENTORY",
             "DISCIPLINE",
             "LESSON_MODULE",
-            "CERTIFICATES",
             "DOWNLOADS",
             "ONLINE_CLASS",
             "ONLINE_EXAMS",

@@ -4,8 +4,11 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.school.erp.dto.cms.*;
 import com.school.erp.entity.cms.*;
+import com.school.erp.entity.superadmin.School;
+import com.school.erp.exception.ForbiddenException;
 import com.school.erp.exception.ResourceNotFoundException;
 import com.school.erp.repository.cms.*;
+import com.school.erp.repository.superadmin.SchoolRepository;
 import com.school.erp.security.AuthContextHolder;
 import com.school.erp.security.AuthenticatedUser;
 import lombok.RequiredArgsConstructor;
@@ -33,7 +36,10 @@ public class CmsService {
     private final CmsMediaRepository mediaRepository;
     private final CmsTestimonialRepository testimonialRepository;
     private final CmsSettingRepository settingRepository;
+    private final SchoolRepository schoolRepository;
     private final ObjectMapper objectMapper;
+
+    public static final Set<Integer> SUPPORTED_THEME_IDS = Set.of(1, 2, 3);
 
     private Long resolveSchoolId(Long schoolId) {
         if (schoolId != null) return schoolId;
@@ -445,7 +451,9 @@ public class CmsService {
     // 5. MENUS
     // ─────────────────────────────────────────────────────────────────────────────
 
-    @Transactional(readOnly = true)
+    public static final int MAX_HEADER_TOP_LEVEL_ITEMS = 7;
+
+    @Transactional
     public List<CmsMenuDto.MenuGroupDto> getAllMenus(Long schoolId, String search) {
         Long resolvedSchoolId = resolveSchoolId(schoolId);
         String query = normalizeSearch(search);
@@ -454,10 +462,52 @@ public class CmsService {
             groups = (resolvedSchoolId == null)
                     ? menuGroupRepository.findAllByOrderByIdAsc()
                     : menuGroupRepository.findBySchoolIdOrderByIdAsc(resolvedSchoolId);
+            if (resolvedSchoolId != null) {
+                boolean seeded = autoSeedEmptyHeaderIfNeeded(resolvedSchoolId, groups);
+                if (seeded) {
+                    groups = menuGroupRepository.findBySchoolIdOrderByIdAsc(resolvedSchoolId);
+                }
+            }
         } else {
             groups = menuGroupRepository.searchMenuGroups(resolvedSchoolId, query);
         }
         return groups.stream().map(this::toMenuGroupDto).collect(Collectors.toList());
+    }
+
+    private boolean autoSeedEmptyHeaderIfNeeded(Long schoolId, List<CmsMenuGroup> groups) {
+        CmsMenuGroup headerGroup = groups.stream()
+                .filter(g -> g.getTitle() != null && "header".equalsIgnoreCase(g.getTitle().trim()))
+                .findFirst()
+                .orElse(null);
+
+        if (headerGroup == null) {
+            if (!groups.isEmpty()) {
+                return false;
+            }
+            headerGroup = menuGroupRepository.save(CmsMenuGroup.builder()
+                    .schoolId(schoolId)
+                    .title("Header")
+                    .description("Primary top navigation menu")
+                    .openInNewTab(false)
+                    .build());
+            if (headerGroup == null) {
+                return false;
+            }
+        } else if (!menuItemRepository.findByMenuGroupIdOrderBySortOrderAscIdAsc(headerGroup.getId()).isEmpty()) {
+            return false;
+        }
+
+        Long headerId = headerGroup.getId();
+        List<CmsMenuItem> defaults = List.of(
+                CmsMenuItem.builder().menuGroupId(headerId).title("Home").menuType("external").url("/").sortOrder(1).openInNewTab(false).build(),
+                CmsMenuItem.builder().menuGroupId(headerId).title("About").menuType("external").url("#about").sortOrder(2).openInNewTab(false).build(),
+                CmsMenuItem.builder().menuGroupId(headerId).title("Notices").menuType("external").url("#notices").sortOrder(3).openInNewTab(false).build(),
+                CmsMenuItem.builder().menuGroupId(headerId).title("Events").menuType("external").url("#events").sortOrder(4).openInNewTab(false).build(),
+                CmsMenuItem.builder().menuGroupId(headerId).title("Gallery").menuType("external").url("#gallery").sortOrder(5).openInNewTab(false).build(),
+                CmsMenuItem.builder().menuGroupId(headerId).title("Reviews").menuType("external").url("#testimonials").sortOrder(6).openInNewTab(false).build()
+        );
+        menuItemRepository.saveAll(defaults);
+        return true;
     }
 
     @Transactional(readOnly = true)
@@ -500,8 +550,16 @@ public class CmsService {
 
     @Transactional
     public CmsMenuDto.MenuItemDto addMenuItem(Long menuGroupId, CmsMenuDto.MenuItemDto dto) {
-        if (!menuGroupRepository.existsById(menuGroupId)) {
-            throw new ResourceNotFoundException("Menu group not found with id: " + menuGroupId);
+        CmsMenuGroup group = menuGroupRepository.findById(menuGroupId)
+                .orElseThrow(() -> new ResourceNotFoundException("Menu group not found with id: " + menuGroupId));
+        if (dto.getParentId() == null && group.getTitle() != null && "header".equalsIgnoreCase(group.getTitle().trim())) {
+            long topLevelCount = menuItemRepository.findByMenuGroupIdOrderBySortOrderAscIdAsc(menuGroupId).stream()
+                    .filter(existing -> existing.getParentId() == null)
+                    .count();
+            if (topLevelCount >= MAX_HEADER_TOP_LEVEL_ITEMS) {
+                throw new IllegalArgumentException(
+                        "Header menu supports a maximum of " + MAX_HEADER_TOP_LEVEL_ITEMS + " main menu items.");
+            }
         }
         CmsMenuItem item = CmsMenuItem.builder()
                 .menuGroupId(menuGroupId)
@@ -1121,6 +1179,30 @@ public class CmsService {
     // ─────────────────────────────────────────────────────────────────────────────
 
     @Transactional(readOnly = true)
+    public CmsPublicSchoolDto resolvePublicSchoolBySlug(String slug) {
+        String normalized = slug != null ? slug.trim() : "";
+        if (normalized.isEmpty()) {
+            throw new ResourceNotFoundException("School slug is required");
+        }
+        School school = schoolRepository.findBySubdomainIgnoreCase(normalized)
+                .or(() -> schoolRepository.findByCodeIgnoreCase(normalized))
+                .orElseThrow(() -> new ResourceNotFoundException("School not found for slug: " + normalized));
+
+        String canonicalSlug = (school.getSubdomain() != null && !school.getSubdomain().isBlank())
+                ? school.getSubdomain().trim().toLowerCase(Locale.ROOT)
+                : school.getCode().trim().toLowerCase(Locale.ROOT);
+
+        return CmsPublicSchoolDto.builder()
+                .id(school.getId())
+                .name(school.getName())
+                .code(school.getCode())
+                .subdomain(school.getSubdomain())
+                .slug(canonicalSlug)
+                .logoUrl(school.getLogoUrl())
+                .build();
+    }
+
+    @Transactional(readOnly = true)
     public CmsSettingDto getSettings(Long schoolId) {
         Long resolvedSchoolId = resolveSchoolId(schoolId);
         Optional<CmsSetting> opt = (resolvedSchoolId != null)
@@ -1142,7 +1224,22 @@ public class CmsService {
 
     @Transactional
     public CmsSettingDto updateSettings(Long schoolId, CmsSettingDto dto) {
-        Long targetSchoolId = resolveSchoolId((dto.getSchoolId() != null) ? dto.getSchoolId() : schoolId);
+        AuthenticatedUser currentUser = AuthContextHolder.get();
+        Long requestedSchoolId = (dto.getSchoolId() != null) ? dto.getSchoolId() : schoolId;
+        if (currentUser != null && currentUser.schoolId() != null
+                && requestedSchoolId != null
+                && !currentUser.schoolId().equals(requestedSchoolId)) {
+            throw new ForbiddenException("Cannot modify CMS settings for another school");
+        }
+        Long targetSchoolId = (currentUser != null && currentUser.schoolId() != null)
+                ? currentUser.schoolId()
+                : resolveSchoolId(requestedSchoolId);
+
+        if (dto.getActiveThemeId() != null && !SUPPORTED_THEME_IDS.contains(dto.getActiveThemeId())) {
+            throw new IllegalArgumentException(
+                    "Unsupported activeThemeId: " + dto.getActiveThemeId() + ". Supported IDs are 1, 2, 3.");
+        }
+
         Optional<CmsSetting> opt = (targetSchoolId != null)
                 ? settingRepository.findFirstBySchoolIdOrderByIdAsc(targetSchoolId)
                 : settingRepository.findFirstBySchoolIdIsNullOrderByIdAsc();

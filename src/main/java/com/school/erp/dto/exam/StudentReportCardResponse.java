@@ -20,6 +20,7 @@ public class StudentReportCardResponse {
     private String className;
     private String sectionName;
     private String termName;
+    private String examName;
     private String mode;
     private String templateName;
     private BigDecimal totalMarks;
@@ -33,5 +34,6 @@ public class StudentReportCardResponse {
     private Boolean isCurrentYear;
     private String status;
     private String fileUrl;
+    private String teacherRemarks;
     private java.util.List<SubjectMarkInfo> subjects;
 }
