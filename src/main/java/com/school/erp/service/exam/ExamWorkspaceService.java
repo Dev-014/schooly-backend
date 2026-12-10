@@ -227,7 +227,8 @@ public class ExamWorkspaceService {
         ExamStudentEligibility eligibility = examStudentEligibilityRepository.findById(eligibilityId)
                 .orElseThrow(() -> new ResourceNotFoundException("Eligibility record not found"));
         
-        if (!eligibility.getSchool().getId().equals(schoolId)) {
+        if (!eligibility.getSchool().getId().equals(schoolId)
+                || !eligibility.getExamSubjectConfig().getExamSetup().getId().equals(examSetupId)) {
             throw new com.school.erp.exception.UnauthorizedException("Unauthorized access to eligibility record");
         }
         
@@ -241,20 +242,21 @@ public class ExamWorkspaceService {
         ExamSetup setup = examSetupRepository.findByIdAndSchoolId(examSetupId, schoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Exam setup not found"));
 
-        for (Long subjectId : request.getSubjectIds()) {
-            boolean exists = examSubjectConfigRepository.findBySchoolIdAndExamSetupId(schoolId, examSetupId).stream()
-                    .anyMatch(c -> c.getSubject().getId().equals(subjectId));
-            if (!exists) {
-                Subject subject = subjectRepository.findById(subjectId)
-                        .orElseThrow(() -> new ResourceNotFoundException("Subject not found: " + subjectId));
-                ExamSubjectConfig config = new ExamSubjectConfig();
-                config.setSchool(setup.getSchool());
-                config.setExamSetup(setup);
-                config.setSubject(subject);
-                config.setMaxMarks(new BigDecimal("100.00"));
-                config.setPassingMarks(new BigDecimal("35.00"));
-                examSubjectConfigRepository.save(config);
-            }
+        var subjects = request.getSubjectIds().stream().distinct()
+                .map(subjectId -> subjectRepository.findByIdAndSchoolId(subjectId, schoolId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Subject not found in this school")))
+                .toList();
+        var existingIds = examSubjectConfigRepository.findBySchoolIdAndExamSetupId(schoolId, examSetupId).stream()
+                .map(config -> config.getSubject().getId()).collect(Collectors.toSet());
+        for (Subject subject : subjects) {
+            if (existingIds.contains(subject.getId())) continue;
+            ExamSubjectConfig config = new ExamSubjectConfig();
+            config.setSchool(setup.getSchool());
+            config.setExamSetup(setup);
+            config.setSubject(subject);
+            config.setMaxMarks(new BigDecimal("100.00"));
+            config.setPassingMarks(new BigDecimal("35.00"));
+            examSubjectConfigRepository.save(config);
         }
     }
 
@@ -323,6 +325,17 @@ public class ExamWorkspaceService {
         Map<Long, Section> sectionMap = new HashMap<>();
         if (!reqSectionIds.isEmpty()) {
             sectionRepository.findAllById(reqSectionIds).forEach(sec -> sectionMap.put(sec.getId(), sec));
+        }
+
+        for (var pair : request.getApplicabilities()) {
+            SchoolClass schoolClass = classMap.get(pair.getClassId());
+            Section section = sectionMap.get(pair.getSectionId());
+            if (schoolClass == null || !schoolId.equals(schoolClass.getSchool().getId())
+                    || (pair.getSectionId() != null && (section == null
+                    || !schoolId.equals(section.getSchool().getId())
+                    || !pair.getClassId().equals(section.getSchoolClass().getId())))) {
+                throw new ResourceNotFoundException("Class or section not found in this school");
+            }
         }
 
         for (ExamApplicabilitySyncRequest.ClassSectionPair pair : request.getApplicabilities()) {
@@ -429,7 +442,7 @@ public class ExamWorkspaceService {
                         .map(ClassSubjectAssignment::getSubject)
                         .filter(sub -> sub != null && sub.getId().equals(subjectId))
                         .findFirst()
-                        .orElseGet(() -> subjectRepository.findById(subjectId).orElse(null));
+                        .orElseGet(() -> subjectRepository.findByIdAndSchoolId(subjectId, schoolId).orElse(null));
 
                 if (subject != null) {
                     ExamSubjectConfig config = new ExamSubjectConfig();

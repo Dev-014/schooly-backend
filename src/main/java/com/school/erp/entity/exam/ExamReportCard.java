@@ -5,6 +5,10 @@ import com.school.erp.entity.academic.SchoolClass;
 import com.school.erp.entity.academic.Section;
 import com.school.erp.entity.student.Student;
 import jakarta.persistence.*;
+import com.school.erp.dto.exam.SubjectMarkInfo;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+import java.util.List;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -55,23 +59,30 @@ public class ExamReportCard {
     @Column(name = "template_name", length = 100)
     private String templateName = "Classic CBSE Standard";
 
-    @Column(name = "total_marks", precision = 6, scale = 2)
+    @Column(name = "total_marks", precision = 12, scale = 2)
     private BigDecimal totalMarks;
 
-    @Column(name = "max_marks", precision = 6, scale = 2)
+    @Column(name = "max_marks", precision = 12, scale = 2)
     private BigDecimal maxMarks = new BigDecimal("100.00");
 
     @Column(name = "percentage", precision = 5, scale = 2)
     private BigDecimal percentage;
 
-    @Column(name = "grade", length = 10)
+    @Column(name = "grade", length = 100)
     private String grade;
 
-    @Column(name = "division", length = 50)
+    @Column(name = "division", length = 100)
     private String division;
 
     @Column(name = "status", nullable = false, length = 30)
     private String status = "GENERATED"; // GENERATED, ISSUED, PENDING
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "subject_snapshot", columnDefinition = "jsonb")
+    private List<SubjectMarkInfo> subjectSnapshot;
+
+    @Column(name = "teacher_remarks", columnDefinition = "TEXT")
+    private String teacherRemarks;
 
     @Column(name = "batch_id")
     private Long batchId;

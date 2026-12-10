@@ -104,10 +104,12 @@ class ExamWorkspaceServiceTest {
 
         grade10 = new SchoolClass();
         grade10.setId(5L);
+        grade10.setSchool(school);
         grade10.setName("Grade 10");
 
         sectionA = new Section();
         sectionA.setId(15L);
+        sectionA.setSchool(school);
         sectionA.setName("Section A");
         sectionA.setSchoolClass(grade10);
 

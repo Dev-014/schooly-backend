@@ -15,6 +15,7 @@ import java.util.List;
 public class ExamReportPreviewItemResponse {
     private Long studentId;
     private String rollNo;
+    private String admissionNo;
     private String studentName;
     private String initials;
     private BigDecimal theoryMarks; // e.g. 74.00

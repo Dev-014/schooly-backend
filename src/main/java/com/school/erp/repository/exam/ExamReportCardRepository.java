@@ -19,6 +19,9 @@ public interface ExamReportCardRepository extends JpaRepository<ExamReportCard, 
     Optional<ExamReportCard> findBySchoolIdAndTermIdAndStudentIdAndGenerationMode(
             Long schoolId, Long termId, Long studentId, String generationMode);
 
+    Optional<ExamReportCard> findBySchoolIdAndTermIdAndStudentIdAndGenerationModeAndExamSetupId(
+            Long schoolId, Long termId, Long studentId, String generationMode, Long examSetupId);
+
     List<ExamReportCard> findBySchoolIdAndStudentId(Long schoolId, Long studentId);
 
     @Query("SELECT r FROM ExamReportCard r WHERE r.school.id = :schoolId " +

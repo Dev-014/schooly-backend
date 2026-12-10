@@ -9,5 +9,9 @@ public interface SchoolRepository extends JpaRepository<School, Long> {
 
     Optional<School> findByCode(String code);
 
+    Optional<School> findByCodeIgnoreCase(String code);
+
+    Optional<School> findBySubdomainIgnoreCase(String subdomain);
+
     boolean existsByCode(String code);
 }

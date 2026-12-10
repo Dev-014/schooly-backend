@@ -167,9 +167,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return false;
         }
 
-        // Public access for Front CMS endpoints (Website pages, banners, galleries, notices, settings, menus)
+        // Public access for Front CMS GET endpoints (Website pages, banners, galleries, notices, settings, menus).
+        // Mutations (POST/PUT/DELETE) always require authentication and permission checks.
         if (requestUri.startsWith("/api/v1/cms") || requestUri.startsWith("/api/cms")) {
-            return true;
+            return "GET".equalsIgnoreCase(method);
         }
 
         // Mock S3 presigned upload & download endpoints emulate AWS S3 presigned URLs without Bearer header

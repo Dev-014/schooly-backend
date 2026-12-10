@@ -14,9 +14,13 @@ import com.school.erp.entity.notification.NotificationPriority;
 import com.school.erp.entity.notification.NotificationType;
 import com.school.erp.entity.student.StudentSubjectEnrollment;
 import com.school.erp.exception.ResourceNotFoundException;
+import com.school.erp.exception.BadRequestException;
+import com.school.erp.exception.ForbiddenException;
+import com.school.erp.entity.auth.UserRole;
+import com.school.erp.repository.academic.ClassTeacherAssignmentRepository;
+import com.school.erp.repository.hr.StaffRepository;
+import com.school.erp.repository.exam.ExamApplicabilityRepository;
 import com.school.erp.repository.academic.ClassSubjectAssignmentRepository;
-import com.school.erp.repository.academic.SchoolClassRepository;
-import com.school.erp.repository.superadmin.SchoolRepository;
 import com.school.erp.repository.academic.SectionRepository;
 import com.school.erp.repository.student.StudentRepository;
 import com.school.erp.repository.student.StudentSubjectEnrollmentRepository;
@@ -50,14 +54,16 @@ public class ExamMarkService {
     private final AuthContextService authContextService;
     private final ExamMarkRepository examMarkRepository;
     private final ExamSetupRepository examSetupRepository;
-    private final SchoolRepository schoolRepository;
-    private final SchoolClassRepository schoolClassRepository;
     private final SectionRepository sectionRepository;
     private final SubjectRepository subjectRepository;
     private final StudentRepository studentRepository;
     private final ExamSubjectConfigRepository examSubjectConfigRepository;
     private final ClassSubjectAssignmentRepository classSubjectAssignmentRepository;
     private final StudentSubjectEnrollmentRepository studentSubjectEnrollmentRepository;
+
+    private final ExamApplicabilityRepository examApplicabilityRepository;
+    private final ClassTeacherAssignmentRepository teacherAssignments;
+    private final StaffRepository staffRepository;
 
     @Autowired(required = false)
     private NotificationService notificationService;
@@ -105,21 +111,66 @@ public class ExamMarkService {
     public ExamMarkItemResponse saveMark(Long rawSchoolId, ExamMarkEntryRequest request) {
         Long schoolId = authContextService.resolveSchoolId(rawSchoolId);
 
-        School school = schoolRepository.findById(schoolId)
-                .orElseThrow(() -> new ResourceNotFoundException("School not found with id: " + schoolId));
+        return persistMark(schoolId, validateMark(schoolId, request));
+    }
 
+    private record MarkTarget(ExamMarkEntryRequest request, ExamSetup setup, Subject subject, Student student,
+                              ExamSubjectConfig config) {}
+
+    private MarkTarget validateMark(Long schoolId, ExamMarkEntryRequest request) {
         ExamSetup setup = examSetupRepository.findByIdAndSchoolId(request.getExamSetupId(), schoolId)
-                .orElseThrow(() -> new ResourceNotFoundException("Exam setup not found with id: " + request.getExamSetupId()));
+                .orElseThrow(() -> new ResourceNotFoundException("Exam setup not found in this school"));
+        Subject subject = subjectRepository.findByIdAndSchoolId(request.getSubjectId(), schoolId)
+                .orElseThrow(() -> new ResourceNotFoundException("Subject not found in this school"));
+        Student student = studentRepository.findByIdAndSchoolId(request.getStudentId(), schoolId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student not found in this school"));
+        ExamSubjectConfig config = examSubjectConfigRepository
+                .findBySchoolIdAndExamSetupIdAndSubjectId(schoolId, setup.getId(), subject.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Subject is not configured for this exam"));
 
-        Subject subject = subjectRepository.findById(request.getSubjectId())
-                .orElseThrow(() -> new ResourceNotFoundException("Subject not found with id: " + request.getSubjectId()));
+        Long classId = student.getSchoolClass().getId();
+        Long sectionId = student.getSectionId();
+        boolean inScope = examApplicabilityRepository.findBySchoolIdAndExamSetupId(schoolId, setup.getId()).stream()
+                .anyMatch(scope -> classId.equals(scope.getSchoolClass().getId())
+                        && (scope.getSection() == null || scope.getSection().getId().equals(sectionId)));
+        if (!inScope || (request.getClassId() != null && !classId.equals(request.getClassId()))
+                || (request.getSectionId() != null && !request.getSectionId().equals(sectionId))) {
+            throw new BadRequestException("Student is outside the selected exam scope");
+        }
+        if (!isSubjectAllottedOrCore(schoolId, classId, sectionId, subject.getId())
+                || (isElectiveForClassAndSubject(schoolId, classId, sectionId, subject.getId())
+                    && !resolveOptedStudentIds(schoolId, subject.getId()).contains(student.getId()))) {
+            throw new BadRequestException("Subject is not allotted to this student");
+        }
+        requireTeacherAssignment(schoolId, setup, student);
+        BigDecimal obtained = request.getMarksObtained();
+        if (obtained != null && (obtained.signum() < 0 || config.getMaxMarks() == null
+                || obtained.compareTo(config.getMaxMarks()) > 0)) {
+            throw new BadRequestException("Marks must be between zero and the configured maximum");
+        }
+        return new MarkTarget(request, setup, subject, student, config);
+    }
 
-        Student student = studentRepository.findById(request.getStudentId())
-                .orElseThrow(() -> new ResourceNotFoundException("Student not found with id: " + request.getStudentId()));
+    private void requireTeacherAssignment(Long schoolId, ExamSetup setup, Student student) {
+        var actor = authContextService.requireCurrentUser();
+        if (actor.role() != UserRole.TEACHER) return;
+        var year = setup.getTerm().getAcademicYear();
+        boolean assigned = year != null && staffRepository.findBySchoolIdAndUserId(schoolId, actor.userId())
+                .filter(staff -> "ACTIVE".equalsIgnoreCase(staff.getStatus()))
+                .stream().flatMap(staff -> teacherAssignments.findBySchoolIdAndStaffIdAndStatus(schoolId, staff.getId(), "ACTIVE").stream())
+                .anyMatch(assignment -> year.getId().equals(assignment.getAcademicYear().getId())
+                        && student.getSchoolClass().getId().equals(assignment.getSchoolClass().getId())
+                        && (assignment.getSection() == null || assignment.getSection().getId().equals(student.getSectionId())));
+        if (!assigned) throw new ForbiddenException("You are not assigned to this student's class or section for this exam year");
+    }
 
-        ExamSubjectConfig config = examSubjectConfigRepository.findBySchoolIdAndExamSetupIdAndSubjectId(schoolId, setup.getId(), subject.getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Subject config not found for this exam"));
-
+    private ExamMarkItemResponse persistMark(Long schoolId, MarkTarget target) {
+        var request = target.request();
+        var setup = target.setup();
+        var subject = target.subject();
+        var student = target.student();
+        var config = target.config();
+        var school = setup.getSchool();
         ExamMark mark = examMarkRepository
                 .findBySchoolIdAndExamSetupIdAndSubjectIdAndStudentId(schoolId, setup.getId(), subject.getId(), student.getId())
                 .orElseGet(() -> {
@@ -131,7 +182,7 @@ public class ExamMarkService {
                     m.setExamSubjectConfig(config);
                     m.setSchoolClass(student.getSchoolClass());
                     if (student.getSectionId() != null) {
-                        m.setSection(sectionRepository.findById(student.getSectionId()).orElse(null));
+                        m.setSection(sectionRepository.findByIdAndSchoolId(student.getSectionId(), schoolId).orElse(null));
                     }
                     return m;
                 });
@@ -143,42 +194,16 @@ public class ExamMarkService {
         }
         mark.setRemarks(request.getRemarks());
 
-        ExamMark saved = examMarkRepository.save(mark);
-
-        if (notificationService != null && saved.getMarksObtained() != null) {
-            String maxStr = config.getMaxMarks() != null ? "/" + config.getMaxMarks() : "";
-            notificationService.notifyStudentAndParents(
-                    schoolId,
-                    student,
-                    NotificationType.EXAM_MARKS_ENTERED,
-                    NotificationPriority.MEDIUM,
-                    "Exam Marks Updated",
-                    student.getName() + " scored " + saved.getMarksObtained() + maxStr + " in " + subject.getName() + ".",
-                    "/exams/report-cards",
-                    "View Marks",
-                    "EXAM_MARK",
-                    String.valueOf(saved.getId()),
-                    Map.of(
-                            "examMarkId", saved.getId(),
-                            "examSetupId", setup.getId(),
-                            "examName", setup.getName(),
-                            "subjectId", subject.getId(),
-                            "subjectName", subject.getName(),
-                            "marksObtained", saved.getMarksObtained()
-                    )
-            );
-        }
-
-        return mapToResponse(saved);
+        // Draft marks are private until report generation publishes them.
+        return mapToResponse(examMarkRepository.save(mark));
     }
 
     @Transactional
     public List<ExamMarkItemResponse> saveBulkMarks(Long rawSchoolId, BulkExamMarksRequest request) {
         Long schoolId = authContextService.resolveSchoolId(rawSchoolId);
         List<ExamMarkItemResponse> responses = new ArrayList<>();
-        for (ExamMarkEntryRequest item : request.getMarks()) {
-            responses.add(saveMark(schoolId, item));
-        }
+        var targets = request.getMarks().stream().map(item -> validateMark(schoolId, item)).toList();
+        targets.forEach(target -> responses.add(persistMark(schoolId, target)));
 
         if (notificationService != null && !responses.isEmpty()) {
             ExamMarkItemResponse first = responses.get(0);
@@ -284,7 +309,7 @@ public class ExamMarkService {
             boolean isElectiveSubject,
             List<Long> optedStudentIds) {
         ExamSetup setup = examSetupRepository.findByIdAndSchoolId(examSetupId, schoolId).orElse(null);
-        Subject subject = subjectRepository.findById(subjectId).orElse(null);
+        Subject subject = subjectRepository.findByIdAndSchoolId(subjectId, schoolId).orElse(null);
         if (setup == null || subject == null) return;
 
         if (isElectiveSubject && optedStudentIds.isEmpty()) {
@@ -302,6 +327,10 @@ public class ExamMarkService {
                     .collect(Collectors.toList());
         }
 
+        var scopes = examApplicabilityRepository.findBySchoolIdAndExamSetupId(schoolId, examSetupId);
+        students = students.stream().filter(student -> scopes.stream().anyMatch(scope ->
+                student.getSchoolClass().getId().equals(scope.getSchoolClass().getId())
+                        && (scope.getSection() == null || scope.getSection().getId().equals(student.getSectionId())))).toList();
         if (students.isEmpty()) return;
 
         ExamSubjectConfig config = examSubjectConfigRepository.findBySchoolIdAndExamSetupIdAndSubjectId(schoolId, examSetupId, subjectId)
@@ -330,7 +359,9 @@ public class ExamMarkService {
                 .collect(Collectors.toSet());
         Map<Long, com.school.erp.entity.academic.Section> sectionMap = new HashMap<>();
         if (!sectionIds.isEmpty()) {
-            sectionRepository.findAllById(sectionIds).forEach(sec -> sectionMap.put(sec.getId(), sec));
+            sectionRepository.findAllById(sectionIds).stream()
+                    .filter(sec -> schoolId.equals(sec.getSchool().getId()))
+                    .forEach(sec -> sectionMap.put(sec.getId(), sec));
         }
 
         for (Student student : students) {

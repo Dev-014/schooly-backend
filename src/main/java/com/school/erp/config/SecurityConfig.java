@@ -58,7 +58,6 @@ public class SecurityConfig {
                 .requestMatchers(
                     "/auth/**", "/api/v1/auth/**", "/onboarding/**", "/api/v1/onboarding/**",
                     "/api/online-admissions/**",
-                    "/api/v1/cms/**", "/api/cms/**",
                     "/api/v1/files/mock-s3-upload", "/api/v1/files/mock-s3-upload/**",
                     "/api/v1/files/mock-s3-download", "/api/v1/files/mock-s3-download/**",
                     "/health",
@@ -69,6 +68,7 @@ public class SecurityConfig {
                     "/api/v1/webhooks/razorpay", "/api/v1/webhooks/razorpay/schools/*",
                     "/webjars/**", "/error", "/"
                 ).permitAll()
+                .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/cms/**", "/api/cms/**").permitAll()
                 // Secure by default: any new endpoint requires an authenticated JWT principal
                 .anyRequest().authenticated()
             )

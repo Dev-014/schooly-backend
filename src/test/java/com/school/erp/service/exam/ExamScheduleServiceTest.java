@@ -191,7 +191,6 @@ class ExamScheduleServiceTest {
         when(examSetupRepository.findByIdAndSchoolId(4L, 4L)).thenReturn(Optional.of(examSetup));
         when(schoolClassRepository.findByIdAndSchoolId(10L, 4L)).thenReturn(Optional.of(schoolClass));
         when(subjectRepository.findByIdAndSchoolId(5065L, 4L)).thenReturn(Optional.empty());
-        when(subjectRepository.findById(5065L)).thenReturn(Optional.empty());
 
         ExamScheduleRequest request = new ExamScheduleRequest();
         request.setExamSetupId(4L);

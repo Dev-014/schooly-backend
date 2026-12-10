@@ -2,6 +2,7 @@ package com.school.erp.controller.cms;
 
 import com.school.erp.api.ApiResponse;
 import com.school.erp.dto.cms.*;
+import com.school.erp.security.PermissionRequired;
 import com.school.erp.service.cms.CmsService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -394,6 +395,15 @@ public class CmsController {
     // 9. FRONT CMS SETTINGS
     // ─────────────────────────────────────────────────────────────────────────────
 
+    @GetMapping("/public/school")
+    public ResponseEntity<ApiResponse<CmsPublicSchoolDto>> resolvePublicSchool(
+            @RequestParam String slug) {
+        return ResponseEntity.ok(ApiResponse.success(
+                cmsService.resolvePublicSchoolBySlug(slug),
+                "School resolved successfully"
+        ));
+    }
+
     @GetMapping("/settings")
     public ResponseEntity<ApiResponse<CmsSettingDto>> getSettings(
             @RequestParam(required = false) Long schoolId) {
@@ -404,6 +414,7 @@ public class CmsController {
     }
 
     @PostMapping("/settings")
+    @PermissionRequired("front_cms.setting.edit")
     public ResponseEntity<ApiResponse<CmsSettingDto>> updateSettings(
             @RequestParam(required = false) Long schoolId,
             @RequestBody CmsSettingDto dto) {
@@ -414,6 +425,7 @@ public class CmsController {
     }
 
     @PutMapping("/settings")
+    @PermissionRequired("front_cms.setting.edit")
     public ResponseEntity<ApiResponse<CmsSettingDto>> updateSettingsPut(
             @RequestParam(required = false) Long schoolId,
             @RequestBody CmsSettingDto dto) {

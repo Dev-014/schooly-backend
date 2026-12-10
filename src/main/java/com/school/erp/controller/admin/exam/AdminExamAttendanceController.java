@@ -33,13 +33,14 @@ public class AdminExamAttendanceController {
             @RequestParam(required = false) Long sectionId,
             @RequestParam(required = false) Long examSetupId,
             @RequestParam(required = false) Long subjectId,
+            @RequestParam(required = false) Long examScheduleId,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String search,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
 
         Page<ExamAttendanceItemResponse> result = examAttendanceService.filterAttendance(
-                schoolId, termId, classId, sectionId, examSetupId, subjectId, status, search, PageRequest.of(page, size));
+                schoolId, termId, classId, sectionId, examSetupId, subjectId, examScheduleId, status, search, PageRequest.of(page, size));
 
         return ResponseEntity.ok(ApiResponse.success(
                 result.getContent(),
@@ -55,10 +56,11 @@ public class AdminExamAttendanceController {
             @RequestParam(required = false) Long examSetupId,
             @RequestParam(required = false) Long classId,
             @RequestParam(required = false) Long sectionId,
-            @RequestParam(required = false) Long subjectId) {
+            @RequestParam(required = false) Long subjectId,
+            @RequestParam(required = false) Long examScheduleId) {
 
         return ResponseEntity.ok(ApiResponse.success(
-                examAttendanceService.getSessionSummary(schoolId, termId, examSetupId, classId, sectionId, subjectId),
+                examAttendanceService.getSessionSummary(schoolId, termId, examSetupId, classId, sectionId, subjectId, examScheduleId),
                 "Session summary retrieved successfully"));
     }
 

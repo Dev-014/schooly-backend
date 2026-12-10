@@ -15,6 +15,10 @@ import java.util.Optional;
 @Repository
 public interface ExamScheduleRepository extends JpaRepository<ExamSchedule, Long> {
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM ExamSchedule s WHERE s.school.id = :schoolId AND s.id = :id")
+    Optional<ExamSchedule> lockSitting(@Param("schoolId") Long schoolId, @Param("id") Long id);
+
     Optional<ExamSchedule> findByIdAndSchoolId(Long id, Long schoolId);
 
     @Query(value = "SELECT s FROM ExamSchedule s " +

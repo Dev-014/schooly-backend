@@ -114,7 +114,7 @@ public class ExamScheduleService {
 
         Section section = null;
         if (request.getSectionId() != null) {
-            section = sectionRepository.findById(request.getSectionId()).orElse(null);
+            section = resolveSection(schoolId, request.getSectionId(), schoolClass);
         }
 
         validateExamApplicability(schoolId, setup, schoolClass, section);
@@ -226,10 +226,13 @@ public class ExamScheduleService {
         }
 
         if (request.getSectionId() != null) {
-            Section section = sectionRepository.findById(request.getSectionId()).orElse(null);
+            Section section = resolveSection(schoolId, request.getSectionId(), schedule.getSchoolClass());
             schedule.setSection(section);
         }
 
+        if (schedule.getSection() != null) {
+            resolveSection(schoolId, schedule.getSection().getId(), schedule.getSchoolClass());
+        }
         validateExamApplicability(
                 schoolId,
                 schedule.getExamSetup(),
@@ -384,9 +387,8 @@ public class ExamScheduleService {
     private Subject resolveSubject(Long schoolId, ExamScheduleRequest request) {
         Subject subject = null;
         if (request.getSubjectId() != null) {
-            subject = subjectRepository.findByIdAndSchoolId(request.getSubjectId(), schoolId)
-                    .or(() -> subjectRepository.findById(request.getSubjectId()))
-                    .orElse(null);
+            return subjectRepository.findByIdAndSchoolId(request.getSubjectId(), schoolId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Subject not found in the selected school"));
         }
         if (subject == null && request.getSubjectCode() != null && !request.getSubjectCode().isBlank()) {
             subject = subjectRepository.findBySchoolIdAndCode(schoolId, request.getSubjectCode().trim())
@@ -404,17 +406,18 @@ public class ExamScheduleService {
 
     private SchoolClass resolveSchoolClass(Long schoolId, Long requestedClassId) {
         if (requestedClassId != null) {
-            SchoolClass schoolClass = schoolClassRepository.findByIdAndSchoolId(requestedClassId, schoolId)
-                    .or(() -> schoolClassRepository.findById(requestedClassId))
-                    .orElse(null);
-            if (schoolClass != null) {
-                return schoolClass;
-            }
+            return schoolClassRepository.findByIdAndSchoolId(requestedClassId, schoolId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Class not found in the selected school"));
         }
         List<SchoolClass> schoolClasses = schoolClassRepository.findBySchoolId(schoolId);
         if (!schoolClasses.isEmpty()) {
             return schoolClasses.get(0);
         }
         throw new ResourceNotFoundException("Class not found" + (requestedClassId != null ? " with id: " + requestedClassId : " for school: " + schoolId));
+    }
+    private Section resolveSection(Long schoolId, Long sectionId, SchoolClass schoolClass) {
+        return sectionRepository.findByIdAndSchoolId(sectionId, schoolId)
+                .filter(section -> schoolClass.getId().equals(section.getSchoolClass().getId()))
+                .orElseThrow(() -> new BadRequestException("Section is outside the selected class and school"));
     }
 }

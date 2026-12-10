@@ -12,6 +12,7 @@ import lombok.NoArgsConstructor;
 public class ExamAttendanceItemResponse {
     private Long id;
     private Long studentId;
+    private Long examScheduleId;
     private String studentName;
     private String rollNo;
     private String studentIdCode;
