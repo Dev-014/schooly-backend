@@ -5,6 +5,8 @@ import com.school.erp.dto.staff.StaffResponse;
 import com.school.erp.entity.superadmin.School;
 import com.school.erp.entity.hr.Staff;
 import com.school.erp.entity.hr.StaffPayrollDetails;
+import com.school.erp.exception.BadRequestException;
+import com.school.erp.exception.ConflictException;
 import com.school.erp.exception.ResourceNotFoundException;
 import com.school.erp.repository.superadmin.SchoolRepository;
 import com.school.erp.repository.hr.StaffPayrollDetailsRepository;
@@ -232,9 +234,10 @@ public class StaffService {
         String generatedPassword = null;
         School school = getSchool(effectiveSchoolId);
 
+        String normalizedEmail = (request.email() != null && !request.email().isBlank()) ? request.email().trim() : null;
         if (userIdToUse == null) {
             if (request.phone() == null || request.phone().isBlank()) {
-                throw new IllegalArgumentException("Phone number is required to auto-generate login credentials");
+                throw new BadRequestException("Phone number is required to auto-generate login credentials");
             }
             // Find or create User
             User user = userRepository.findByPhone(request.phone()).orElse(null);
@@ -242,7 +245,7 @@ public class StaffService {
                 user = new User();
                 user.setPhone(request.phone());
                 user.setName(request.firstName() + (request.lastName() != null ? " " + request.lastName() : ""));
-                user.setEmail(request.email());
+                user.setEmail(normalizedEmail);
                 user.setStatus("INACTIVE".equalsIgnoreCase(request.status()) ? "INACTIVE" : "ACTIVE");
                 generatedPassword = UUID.randomUUID().toString().substring(0, 8);
                 user.setPasswordHash(PASSWORD_ENCODER.encode(generatedPassword));
@@ -252,7 +255,7 @@ public class StaffService {
                 boolean duplicateByUser = staffRepository.findBySchoolId(effectiveSchoolId).stream()
                         .anyMatch(s -> s.getUserId() != null && s.getUserId().equals(existingUserId));
                 if (duplicateByUser) {
-                    throw new IllegalStateException("A staff member with this phone number already exists in this school.");
+                    throw new ConflictException("A staff member with this phone number already exists in this school.");
                 }
             }
             userIdToUse = user.getId();
@@ -263,7 +266,7 @@ public class StaffService {
                     .filter(s -> s.getUserId() != null && s.getUserId().equals(finalUserIdToUse))
                     .findFirst()
                     .ifPresent(s -> {
-                        throw new IllegalStateException("User already has a staff profile in this school");
+                        throw new ConflictException("User already has a staff profile in this school");
                     });
         }
 
@@ -272,7 +275,7 @@ public class StaffService {
             boolean duplicateCode = staffRepository.findBySchoolId(effectiveSchoolId).stream()
                     .anyMatch(s -> s.getStaffCode() != null && s.getStaffCode().equalsIgnoreCase(trimmedCode));
             if (duplicateCode) {
-                throw new IllegalStateException("A staff member with Staff ID '" + trimmedCode + "' already exists in this school.");
+                throw new ConflictException("A staff member with Staff ID '" + trimmedCode + "' already exists in this school.");
             }
         }
 
