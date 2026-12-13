@@ -24,7 +24,7 @@ public class AdminLibraryController {
     // ─── Books ───────────────────────────────────────────────────────────────
 
     @GetMapping("/books")
-    @PermissionRequired("library.book.view")
+    @PermissionRequired({"library.book.view", "library.book_list.view"})
     public ResponseEntity<ApiResponse<List<LibraryBookResponse>>> getBooks(
             @RequestParam(required = false) Long schoolId,
             @RequestParam(required = false) String search,
@@ -43,7 +43,7 @@ public class AdminLibraryController {
     }
 
     @GetMapping("/books/{id}")
-    @PermissionRequired("library.book.view")
+    @PermissionRequired({"library.book.view", "library.book_list.view"})
     public ResponseEntity<ApiResponse<LibraryBookResponse>> getBookById(
             @RequestParam(required = false) Long schoolId,
             @PathVariable Long id) {
