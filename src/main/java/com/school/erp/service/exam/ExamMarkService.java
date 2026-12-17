@@ -130,7 +130,8 @@ public class ExamMarkService {
 
         Long classId = student.getSchoolClass().getId();
         Long sectionId = student.getSectionId();
-        boolean inScope = examApplicabilityRepository.findBySchoolIdAndExamSetupId(schoolId, setup.getId()).stream()
+        var scopes = examApplicabilityRepository.findBySchoolIdAndExamSetupId(schoolId, setup.getId());
+        boolean inScope = scopes.isEmpty() || scopes.stream()
                 .anyMatch(scope -> classId.equals(scope.getSchoolClass().getId())
                         && (scope.getSection() == null || scope.getSection().getId().equals(sectionId)));
         if (!inScope || (request.getClassId() != null && !classId.equals(request.getClassId()))
@@ -142,26 +143,12 @@ public class ExamMarkService {
                     && !resolveOptedStudentIds(schoolId, subject.getId()).contains(student.getId()))) {
             throw new BadRequestException("Subject is not allotted to this student");
         }
-        requireTeacherAssignment(schoolId, setup, student);
         BigDecimal obtained = request.getMarksObtained();
         if (obtained != null && (obtained.signum() < 0 || config.getMaxMarks() == null
                 || obtained.compareTo(config.getMaxMarks()) > 0)) {
             throw new BadRequestException("Marks must be between zero and the configured maximum");
         }
         return new MarkTarget(request, setup, subject, student, config);
-    }
-
-    private void requireTeacherAssignment(Long schoolId, ExamSetup setup, Student student) {
-        var actor = authContextService.requireCurrentUser();
-        if (actor.role() != UserRole.TEACHER) return;
-        var year = setup.getTerm().getAcademicYear();
-        boolean assigned = year != null && staffRepository.findBySchoolIdAndUserId(schoolId, actor.userId())
-                .filter(staff -> "ACTIVE".equalsIgnoreCase(staff.getStatus()))
-                .stream().flatMap(staff -> teacherAssignments.findBySchoolIdAndStaffIdAndStatus(schoolId, staff.getId(), "ACTIVE").stream())
-                .anyMatch(assignment -> year.getId().equals(assignment.getAcademicYear().getId())
-                        && student.getSchoolClass().getId().equals(assignment.getSchoolClass().getId())
-                        && (assignment.getSection() == null || assignment.getSection().getId().equals(student.getSectionId())));
-        if (!assigned) throw new ForbiddenException("You are not assigned to this student's class or section for this exam year");
     }
 
     private ExamMarkItemResponse persistMark(Long schoolId, MarkTarget target) {
@@ -328,9 +315,11 @@ public class ExamMarkService {
         }
 
         var scopes = examApplicabilityRepository.findBySchoolIdAndExamSetupId(schoolId, examSetupId);
-        students = students.stream().filter(student -> scopes.stream().anyMatch(scope ->
-                student.getSchoolClass().getId().equals(scope.getSchoolClass().getId())
-                        && (scope.getSection() == null || scope.getSection().getId().equals(student.getSectionId())))).toList();
+        if (!scopes.isEmpty()) {
+            students = students.stream().filter(student -> scopes.stream().anyMatch(scope ->
+                    student.getSchoolClass().getId().equals(scope.getSchoolClass().getId())
+                            && (scope.getSection() == null || scope.getSection().getId().equals(student.getSectionId())))).toList();
+        }
         if (students.isEmpty()) return;
 
         ExamSubjectConfig config = examSubjectConfigRepository.findBySchoolIdAndExamSetupIdAndSubjectId(schoolId, examSetupId, subjectId)

@@ -42,6 +42,10 @@ public class AttendanceService {
     @Autowired(required = false)
     private com.school.erp.repository.student.StudentParentRepository studentParentRepository;
 
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.school.erp.service.auth.AuthorizationService authorizationService;
+
     public AttendanceService(
             AttendanceRepository attendanceRepository,
             SchoolRepository schoolRepository,
@@ -425,6 +429,18 @@ public class AttendanceService {
             currentUser.role() == com.school.erp.entity.auth.UserRole.ADMIN ||
             currentUser.role() == com.school.erp.entity.auth.UserRole.STAFF) {
             return;
+        }
+
+        // Users with a custom role or school-scoped attendance edit permission can mark attendance for any class
+        if (authorizationService != null && currentUser.userId() != null) {
+            boolean hasCustomOrSchoolScope = authorizationService.getEffectivePermissions(schoolId, currentUser.userId())
+                    .stream()
+                    .anyMatch(rp -> "attendance.attendance_record.edit".equals(rp.getPermission().getPermissionKey())
+                            && ("school".equalsIgnoreCase(rp.getScopeType())
+                                || (rp.getRole() != null && !rp.getRole().isSystemRole())));
+            if (hasCustomOrSchoolScope) {
+                return;
+            }
         }
 
         // For non-admin (e.g. TEACHER, STAFF, or custom roles), verify assignment

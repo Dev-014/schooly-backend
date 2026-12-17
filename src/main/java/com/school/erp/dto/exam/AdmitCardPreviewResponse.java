@@ -19,6 +19,9 @@ public class AdmitCardPreviewResponse {
     private String rollNumber;
     private String admissionNo;
     private String gradeAndSection;
+    private String fatherName;
+    private LocalDate dateOfBirth;
+    private String photoUrl;
     private String verificationStatus;
     private String status;
     private LocalDateTime generatedAt;

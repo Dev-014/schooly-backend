@@ -155,6 +155,10 @@ public class ExamAdmitCardService {
             gradeAndSec += " - " + sectionName;
         }
 
+        String fatherOrGuardian = (student.getFatherName() != null && !student.getFatherName().isBlank())
+                ? student.getFatherName()
+                : student.getGuardianName();
+
         return AdmitCardPreviewResponse.builder()
                 .schoolName(school.getName() != null ? school.getName().toUpperCase() : "SCHOLAR SLATE INTERNATIONAL")
                 .schoolCode(school.getCode())
@@ -164,6 +168,9 @@ public class ExamAdmitCardService {
                 .rollNumber(student.getRollNumber() != null ? student.getRollNumber() : String.valueOf(student.getId()))
                 .admissionNo(student.getAdmissionNo())
                 .gradeAndSection(gradeAndSec)
+                .fatherName(fatherOrGuardian)
+                .dateOfBirth(student.getDateOfBirth())
+                .photoUrl(student.getPhotoUrl())
                 .verificationStatus("VERIFIED")
                 .status(admitCardOpt.map(ExamAdmitCard::getStatus).orElse("PENDING"))
                 .generatedAt(admitCardOpt.map(ExamAdmitCard::getGeneratedAt).orElse(null))

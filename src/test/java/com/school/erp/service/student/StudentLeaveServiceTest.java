@@ -183,24 +183,18 @@ class StudentLeaveServiceTest {
     }
 
     @Test
-    void getAllLeaves_asTeacher_includesLeavesForAssignedSubject() {
+    void getAllLeaves_asTeacher_excludesLeavesWhenOnlySubjectTeacher() {
         AuthenticatedUser teacherUser = new AuthenticatedUser(50L, 1L, UserRole.TEACHER);
         when(authContextService.resolveSchoolId(1L)).thenReturn(1L);
         when(authContextService.getCurrentUserOrNull()).thenReturn(teacherUser);
         when(leaveRepository.findBySchoolId(1L)).thenReturn(List.of(leave10, leave7));
 
-        // Teacher has no class teacher assignment, but is subject teacher for Grade 7 Section 1
+        // Teacher has no class teacher assignment (only teaches a subject), so should not see student leaves
         when(academicService.getMyClassTeacherAssignments(1L)).thenReturn(List.of());
-        ClassSubjectAssignmentResponse subjectAssignment = new ClassSubjectAssignmentResponse(
-                1L, 1L, 7L, "Grade 7", 1L, "Section A", 101L, "Physics", "PHY-101", 1L, "2025-26", "THEORY", "ACTIVE"
-        );
-        when(academicService.getMySubjectTeacherAssignments(1L)).thenReturn(List.of(subjectAssignment));
 
         List<StudentLeaveResponse> result = leaveService.getAllLeaves(1L, null);
 
-        assertEquals(1, result.size());
-        assertEquals("Rahul Sharma", result.get(0).studentName());
-        assertEquals(7L, result.get(0).classId());
+        assertEquals(0, result.size());
     }
 
     @Test

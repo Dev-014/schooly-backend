@@ -70,7 +70,11 @@ public class SubjectAttendanceController {
     }
 
     @PostMapping("/bulk")
-    @com.school.erp.security.PermissionRequired("attendance.subject_attendance.edit")
+    @com.school.erp.security.PermissionRequired({
+            "attendance.subject_attendance.edit",
+            "attendance.subject_attendance.view",
+            "attendance.attendance_register.view"
+    })
     public ResponseEntity<ApiResponse<List<SubjectAttendanceResponse>>> createBulkSubjectAttendance(
             @Valid @RequestBody BulkSubjectAttendanceRequest request
     ) {

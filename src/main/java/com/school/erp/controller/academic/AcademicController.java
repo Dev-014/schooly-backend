@@ -30,6 +30,7 @@ public class AcademicController {
     }
 
     @PostMapping("/years")
+    @com.school.erp.security.PermissionRequired({"academic.class_setup.edit", "settings.academic.edit"})
     public ResponseEntity<ApiResponse<AcademicYearResponse>> createAcademicYear(@Valid @RequestBody AcademicYearRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(
                 academicService.createAcademicYear(request),
@@ -38,6 +39,7 @@ public class AcademicController {
     }
 
     @PutMapping("/years/{id}/activate")
+    @com.school.erp.security.PermissionRequired({"academic.class_setup.edit", "settings.academic.edit"})
     public ResponseEntity<ApiResponse<AcademicYearResponse>> activateAcademicYear(
             @PathVariable Long id,
             @RequestParam(required = false) Long schoolId
@@ -49,6 +51,7 @@ public class AcademicController {
     }
 
     @PutMapping("/years/{id}")
+    @com.school.erp.security.PermissionRequired({"academic.class_setup.edit", "settings.academic.edit"})
     public ResponseEntity<ApiResponse<AcademicYearResponse>> updateAcademicYear(
             @PathVariable Long id,
             @RequestParam(required = false) Long schoolId,
@@ -61,6 +64,7 @@ public class AcademicController {
     }
 
     @DeleteMapping("/years/{id}")
+    @com.school.erp.security.PermissionRequired({"academic.class_setup.edit", "settings.academic.edit"})
     public ResponseEntity<ApiResponse<Void>> deleteAcademicYear(
             @PathVariable Long id,
             @RequestParam(required = false) Long schoolId
@@ -82,6 +86,7 @@ public class AcademicController {
     }
 
     @PostMapping("/sections")
+    @com.school.erp.security.PermissionRequired({"academic.class_setup.edit", "settings.academic.edit"})
     public ResponseEntity<ApiResponse<SectionResponse>> createSection(@Valid @RequestBody SectionRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(
                 academicService.createSection(request),
@@ -90,6 +95,7 @@ public class AcademicController {
     }
 
     @PutMapping("/sections/{id}")
+    @com.school.erp.security.PermissionRequired({"academic.class_setup.edit", "settings.academic.edit"})
     public ResponseEntity<ApiResponse<SectionResponse>> updateSection(
             @PathVariable Long id,
             @RequestParam(required = false) Long schoolId,
@@ -102,6 +108,7 @@ public class AcademicController {
     }
 
     @DeleteMapping("/sections/{id}")
+    @com.school.erp.security.PermissionRequired({"academic.class_setup.edit", "settings.academic.edit"})
     public ResponseEntity<ApiResponse<Void>> deleteSection(
             @PathVariable Long id,
             @RequestParam(required = false) Long schoolId

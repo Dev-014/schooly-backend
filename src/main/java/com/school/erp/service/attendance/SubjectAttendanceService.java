@@ -48,6 +48,10 @@ public class SubjectAttendanceService {
     private final SchoolRepository schoolRepository;
     private final StudentRepository studentRepository;
     private final SchoolClassRepository classRepository;
+
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.school.erp.service.auth.AuthorizationService authorizationService;
     private final SectionRepository sectionRepository;
     private final SubjectRepository subjectRepository;
     private final TimetableEntryRepository timetableEntryRepository;
@@ -420,8 +424,22 @@ public class SubjectAttendanceService {
         if (currentUser == null) {
             return;
         }
-        if (currentUser.role() == UserRole.SUPER_ADMIN || currentUser.role() == UserRole.ADMIN) {
+        if (currentUser.role() == UserRole.SUPER_ADMIN
+                || currentUser.role() == UserRole.ADMIN
+                || currentUser.role() == UserRole.STAFF) {
             return;
+        }
+
+        // Users with a custom role or school-scoped subject attendance edit permission can mark attendance
+        if (authorizationService != null && currentUser.userId() != null) {
+            boolean hasCustomOrSchoolScope = authorizationService.getEffectivePermissions(schoolId, currentUser.userId())
+                    .stream()
+                    .anyMatch(rp -> "attendance.subject_attendance.edit".equals(rp.getPermission().getPermissionKey())
+                            && ("school".equalsIgnoreCase(rp.getScopeType())
+                                || (rp.getRole() != null && !rp.getRole().isSystemRole())));
+            if (hasCustomOrSchoolScope) {
+                return;
+            }
         }
 
         if (currentUser.userId() != null) {

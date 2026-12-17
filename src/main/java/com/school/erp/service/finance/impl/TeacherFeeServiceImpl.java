@@ -66,6 +66,9 @@ public class TeacherFeeServiceImpl implements TeacherFeeService {
     @Lazy
     private AuthorizationService authorizationService;
 
+    @Autowired(required = false)
+    private com.school.erp.repository.academic.TimetableEntryRepository timetableEntryRepository;
+
     private boolean hasSchoolReminderScope(Long schoolId, AuthenticatedUser currentUser) {
         if (currentUser == null) return false;
         if (currentUser.role() == UserRole.SUPER_ADMIN
@@ -147,7 +150,11 @@ public class TeacherFeeServiceImpl implements TeacherFeeService {
             }
         }
 
-        return responses;
+        // Deduplicate by (classId, sectionId) — only Class Teacher assignments are returned
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        return responses.stream()
+                .filter(r -> seen.add(r.getClassId() + "_" + (r.getSectionId() != null ? r.getSectionId() : "all")))
+                .collect(Collectors.toList());
     }
 
     @Override

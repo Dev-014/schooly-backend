@@ -75,7 +75,8 @@ public class FeeMasterController {
 
     @DeleteMapping("/structures/{id}")
     public ResponseEntity<ApiResponse<Void>> deleteStructure(@PathVariable Long id, @RequestParam Long schoolId) {
-        feeMasterService.deleteStructure(id, schoolId);
+        Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
+        feeMasterService.deleteStructure(id, effectiveSchoolId);
         return ResponseEntity.ok(ApiResponse.success(null, "Structure deleted"));
     }
 }

@@ -22,12 +22,14 @@ import com.school.erp.security.AuthContextService;
 import com.school.erp.service.auth.RoleSyncService;
 import com.school.erp.service.finance.FeeDueService;
 import com.school.erp.service.superadmin.EntitlementService;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
 
+@Slf4j
 @Service
 @Transactional(readOnly = true)
 public class StudentService {
@@ -212,8 +214,7 @@ public class StudentService {
         try {
             feeDueService.generateBaseDuesForStudent(student.getId(), effectiveSchoolId);
         } catch (Exception e) {
-            // Log but don't fail admission
-            e.printStackTrace();
+            log.error("Failed to generate base dues for studentId={}: {}", student.getId(), e.getMessage(), e);
         }
 
         linkParentAccount(student, effectiveSchoolId);

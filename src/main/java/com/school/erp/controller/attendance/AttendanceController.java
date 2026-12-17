@@ -110,6 +110,7 @@ public class AttendanceController {
         ));
     }
     @PostMapping
+    @com.school.erp.security.PermissionRequired({"attendance.attendance_record.edit", "attendance.attendance_register.view"})
     public ResponseEntity<ApiResponse<AttendanceResponse>> createAttendance(@Valid @RequestBody AttendanceRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(
                 attendanceService.createAttendance(request),

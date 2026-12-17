@@ -107,8 +107,6 @@ public class StudentLeaveService {
         if (currentUser != null && currentUser.role() == UserRole.TEACHER) {
             List<ClassTeacherAssignmentResponse> classAssignments =
                     academicService.getMyClassTeacherAssignments(effectiveSchoolId);
-            List<ClassSubjectAssignmentResponse> subjectAssignments =
-                    academicService.getMySubjectTeacherAssignments(effectiveSchoolId);
             leaves = leaves.stream()
                     .filter(leave -> {
                         if (leave.getStudent() == null || leave.getStudent().getSchoolClass() == null) {
@@ -116,13 +114,9 @@ public class StudentLeaveService {
                         }
                         Long leaveClassId = leave.getStudent().getSchoolClass().getId();
                         Long leaveSectionId = leave.getStudent().getSectionId();
-                        boolean matchClassTeacher = classAssignments.stream().anyMatch(a ->
+                        return classAssignments.stream().anyMatch(a ->
                                 a.classId().equals(leaveClassId) && (a.sectionId() == null || a.sectionId().equals(leaveSectionId))
                         );
-                        boolean matchSubjectTeacher = subjectAssignments.stream().anyMatch(a ->
-                                a.classId().equals(leaveClassId) && (a.sectionId() == null || a.sectionId().equals(leaveSectionId))
-                        );
-                        return matchClassTeacher || matchSubjectTeacher;
                     })
                     .toList();
         }

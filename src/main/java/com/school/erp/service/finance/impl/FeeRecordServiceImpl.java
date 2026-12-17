@@ -85,7 +85,8 @@ public class FeeRecordServiceImpl implements FeeRecordService {
                     ? studentRepository.findStudentsWithBalance(effectiveSchoolId, safeSearch, classId, sectionId, pageable)
                     : studentRepository.findBySchoolIdAndSearchAndClassIdAndSectionId(effectiveSchoolId, safeSearch, classId, sectionId, pageable);
         } else {
-            List<Long> assignedClassIds = teacherFeeService.getAssignedClasses(effectiveSchoolId).stream()
+            List<TeacherClassResponse> assignedClasses = teacherFeeService.getAssignedClasses(effectiveSchoolId);
+            List<Long> assignedClassIds = assignedClasses.stream()
                     .map(TeacherClassResponse::getClassId)
                     .filter(Objects::nonNull)
                     .distinct()
@@ -96,12 +97,39 @@ public class FeeRecordServiceImpl implements FeeRecordService {
             }
 
             if (classId != null) {
-                if (!assignedClassIds.contains(classId)) {
+                List<TeacherClassResponse> matchingClassAssignments = assignedClasses.stream()
+                        .filter(a -> Objects.equals(a.getClassId(), classId))
+                        .toList();
+                if (matchingClassAssignments.isEmpty()) {
                     return Page.empty(pageable);
                 }
+
+                Long effectiveSectionId = sectionId;
+                boolean hasAllSectionsAccess = matchingClassAssignments.stream().anyMatch(a -> a.getSectionId() == null);
+                if (!hasAllSectionsAccess) {
+                    List<Long> allowedSectionIds = matchingClassAssignments.stream()
+                            .map(TeacherClassResponse::getSectionId)
+                            .filter(Objects::nonNull)
+                            .distinct()
+                            .toList();
+                    if (effectiveSectionId != null) {
+                        if (!allowedSectionIds.contains(effectiveSectionId)) {
+                            return Page.empty(pageable);
+                        }
+                    } else if (allowedSectionIds.size() == 1) {
+                        effectiveSectionId = allowedSectionIds.get(0);
+                    }
+                }
+
                 students = dueOnly
-                        ? studentRepository.findStudentsWithBalance(effectiveSchoolId, safeSearch, classId, sectionId, pageable)
-                        : studentRepository.findBySchoolIdAndSearchAndClassIdAndSectionId(effectiveSchoolId, safeSearch, classId, sectionId, pageable);
+                        ? studentRepository.findStudentsWithBalance(effectiveSchoolId, safeSearch, classId, effectiveSectionId, pageable)
+                        : studentRepository.findBySchoolIdAndSearchAndClassIdAndSectionId(effectiveSchoolId, safeSearch, classId, effectiveSectionId, pageable);
+            } else if (assignedClasses.size() == 1) {
+                TeacherClassResponse only = assignedClasses.get(0);
+                Long effectiveSectionId = sectionId != null ? sectionId : only.getSectionId();
+                students = dueOnly
+                        ? studentRepository.findStudentsWithBalance(effectiveSchoolId, safeSearch, only.getClassId(), effectiveSectionId, pageable)
+                        : studentRepository.findBySchoolIdAndSearchAndClassIdAndSectionId(effectiveSchoolId, safeSearch, only.getClassId(), effectiveSectionId, pageable);
             } else {
                 students = dueOnly
                         ? studentRepository.findAssignedStudentsWithBalance(effectiveSchoolId, safeSearch, assignedClassIds, pageable)

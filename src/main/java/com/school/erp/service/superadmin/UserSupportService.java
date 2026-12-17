@@ -9,12 +9,14 @@ import com.school.erp.repository.common.PasswordResetRepository;
 import com.school.erp.repository.auth.UserRepository;
 import com.school.erp.repository.common.UserRequestRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class UserSupportService {
@@ -33,10 +35,9 @@ public class UserSupportService {
                 .build();
         
         passwordResetRepository.save(reset);
-        
-        // Mock sending email
-        System.out.println("Sending reset link to " + user.getEmail() + ": /reset-password?token=" + reset.getToken());
-        
+
+        log.info("Password reset link generated for userId={} email={}", userId, user.getEmail());
+
         return mapToPasswordResetDTO(reset);
     }
     

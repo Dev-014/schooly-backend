@@ -79,15 +79,16 @@ class FeeRecordServiceImplTest {
                 when(authorizationService.getEffectivePermissions(1L, 200L)).thenReturn(List.of(
                                 createRolePermission("fees.search_due_fees.view", "class")));
                 when(teacherFeeService.getAssignedClasses(1L)).thenReturn(List.of(
-                                new TeacherClassResponse(1L, 10L, "Class 10", 1L, "A")));
+                                new TeacherClassResponse(1L, 10L, "Class 10", 1L, "A"),
+                                new TeacherClassResponse(2L, 11L, "Class 11", 2L, "B")));
                 var page = PageRequest.of(1, 20);
-                when(studentRepository.findAssignedStudentsWithBalance(1L, "Asha", List.of(10L), page))
+                when(studentRepository.findAssignedStudentsWithBalance(1L, "Asha", List.of(10L, 11L), page))
                                 .thenReturn(Page.empty(page));
 
                 var result = feeRecordService.getStudentFeeRecords(1L, null, null, "Asha", "DUE", page);
 
                 assertThat(result).isEmpty();
-                verify(studentRepository).findAssignedStudentsWithBalance(1L, "Asha", List.of(10L), page);
+                verify(studentRepository).findAssignedStudentsWithBalance(1L, "Asha", List.of(10L, 11L), page);
                 verify(studentRepository, never()).findStudentsWithBalance(any(), any(), any(), any(), any());
         }
 

@@ -439,8 +439,23 @@ public class StaffLeaveService {
         java.util.Map<Long, String> typeMap = leaveTypes.stream()
                 .collect(Collectors.toMap(SchoolLeaveType::getId, SchoolLeaveType::getName, (a, b) -> a));
 
-        return staffLeaveRepository.findBySchoolId(schoolId)
-                .stream()
+        List<StaffLeave> leaves = staffLeaveRepository.findBySchoolId(schoolId);
+        if (AuthContextHolder.get() != null
+                && AuthContextHolder.get().role() == com.school.erp.entity.auth.UserRole.TEACHER
+                && AuthContextHolder.get().userId() != null) {
+            Long uid = AuthContextHolder.get().userId();
+            Long myStaffId = staffRepository.findBySchoolIdAndUserId(schoolId, uid)
+                    .or(() -> staffRepository.findByUserId(uid))
+                    .map(Staff::getId)
+                    .orElse(null);
+            leaves = myStaffId == null
+                    ? List.of()
+                    : leaves.stream()
+                        .filter(l -> l.getStaff() != null && myStaffId.equals(l.getStaff().getId()))
+                        .toList();
+        }
+
+        return leaves.stream()
                 .map(leave -> mapToDTO(leave, typeMap))
                 .collect(Collectors.toList());
     }
