@@ -6,11 +6,13 @@ import com.school.erp.dto.student.StudentLeaveResponse;
 import com.school.erp.security.PermissionRequired;
 import com.school.erp.service.student.StudentLeaveService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.UUID;
 import java.time.LocalDate;
 
 @RestController
@@ -52,6 +54,21 @@ public class StudentLeaveController {
             @Valid @RequestBody StudentLeaveRequest request
     ) {
         return ResponseEntity.ok(ApiResponse.success(leaveService.updateLeave(id, request), "Student leave updated successfully"));
+    }
+
+    public record ReplaceAttachmentRequest(UUID previousFileId, @NotNull UUID fileId) {}
+
+    @PatchMapping("/{id}/attachment")
+    @PermissionRequired("leave_management.student_leaves.edit")
+    public ResponseEntity<ApiResponse<StudentLeaveResponse>> replaceAttachment(
+            @PathVariable Long id,
+            @RequestParam(required = false) Long schoolId,
+            @Valid @RequestBody ReplaceAttachmentRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(
+                leaveService.replaceAttachment(id, schoolId, request.previousFileId(), request.fileId()),
+                "Leave attachment replaced"
+        ));
     }
 
     @DeleteMapping("/{id}")

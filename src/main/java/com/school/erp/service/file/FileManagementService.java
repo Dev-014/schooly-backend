@@ -32,7 +32,10 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -45,6 +48,8 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class FileManagementService {
+
+    private static final int MAX_PDF_PREVIEW_BYTES = 25 * 1024 * 1024;
 
     private final FileMetadataRepository fileMetadataRepository;
     private final FileAttachmentRepository fileAttachmentRepository;
@@ -197,10 +202,10 @@ public class FileManagementService {
         fileAuditService.recordEvent(file.getSchool(), file, user, FileAuditAction.UPLOAD_COMPLETED, ipAddress,
                 String.format("{\"size\":%d,\"status\":\"ACTIVE\"}", file.getFileSizeBytes()));
 
-        // Auto-supersede and soft-delete any older active files for the same entity and category
+        // Single-file slots replace their previous document. Attachments may be referenced by different records.
         fileAttachmentRepository.findByFileId(file.getId()).ifPresent(currentAtt -> {
             if (currentAtt.getEntityType() != null && currentAtt.getEntityId() != null 
-                    && currentAtt.getCategory() != null && currentAtt.getCategory() != FileCategory.OTHER) {
+                    && isSingleFileSlot(currentAtt.getCategory())) {
                 List<FileAttachment> existingAttachments = fileAttachmentRepository
                         .findBySchoolIdAndEntityTypeAndEntityIdAndCategoryOrderByDisplayOrderAsc(
                                 file.getSchool().getId(), currentAtt.getEntityType(), currentAtt.getEntityId(), currentAtt.getCategory());
@@ -222,6 +227,14 @@ public class FileManagementService {
         return toResponseDto(file);
     }
 
+    private boolean isSingleFileSlot(FileCategory category) {
+        if (category == null) return false;
+        return switch (category) {
+            case OTHER, HOMEWORK_ATTACHMENT, SUBMISSION_ATTACHMENT, STAFF_CERTIFICATE -> false;
+            default -> true;
+        };
+    }
+
     @Transactional(readOnly = true)
     public FileResponseDto getFileMetadata(UUID fileId) {
         AuthenticatedUser currentUser = authContextService.requireCurrentUser();
@@ -235,23 +248,15 @@ public class FileManagementService {
     @Transactional
     public FileDownloadResponse getDownloadUrl(UUID fileId, boolean isInline, String ipAddress) {
         AuthenticatedUser currentUser = authContextService.requireCurrentUser();
-        FileMetadata file = fileMetadataRepository.findByIdAndDeletedAtIsNull(fileId)
-                .orElseThrow(() -> new ResourceNotFoundException("File not found for id: " + fileId));
-
-        fileSecurityService.validateAccess(file, currentUser);
-
-        if (file.getStatus() == FileStatus.DELETED || file.getStatus() == FileStatus.REJECTED || file.getStatus() == FileStatus.FAILED) {
-            throw new ForbiddenException("File cannot be accessed because its status is: " + file.getStatus());
+        FileMetadata file = requireReadableFile(fileId, currentUser);
+        if (!storageProvider.doesObjectExist(file.getBucketName(), file.getStorageKey())) {
+            throw new ResourceNotFoundException("Attachment unavailable");
         }
 
         Duration duration = Duration.ofMinutes(downloadExpirationMinutes);
         String downloadUrl = storageProvider.generatePresignedDownloadUrl(
                 file.getBucketName(), file.getStorageKey(), file.getOriginalFileName(), isInline, duration);
-
-        User user = currentUser.userId() != null ? userRepository.findById(currentUser.userId()).orElse(null) : null;
-        FileAuditAction action = isInline ? FileAuditAction.FILE_VIEWED : FileAuditAction.FILE_DOWNLOADED;
-        fileAuditService.recordEvent(file.getSchool(), file, user, action, ipAddress,
-                String.format("{\"isInline\":%b,\"fileName\":\"%s\"}", isInline, file.getOriginalFileName()));
+        auditFileAccess(file, currentUser, isInline, ipAddress);
 
         return new FileDownloadResponse(
                 file.getId(),
@@ -262,6 +267,49 @@ public class FileManagementService {
                 isInline,
                 java.time.Instant.now().plus(duration)
         );
+    }
+
+    @Transactional
+    public byte[] getPdfPreview(UUID fileId, String ipAddress) {
+        AuthenticatedUser currentUser = authContextService.requireCurrentUser();
+        FileMetadata file = requireReadableFile(fileId, currentUser);
+        if (!"pdf".equalsIgnoreCase(file.getFileExtension()) && !"application/pdf".equalsIgnoreCase(file.getMimeType())) {
+            throw new BadRequestException("Only PDF attachments can be previewed here");
+        }
+
+        byte[] bytes;
+        try (InputStream content = storageProvider.getObjectInputStream(file.getBucketName(), file.getStorageKey())) {
+            bytes = content.readNBytes(MAX_PDF_PREVIEW_BYTES + 1);
+        } catch (IOException exception) {
+            throw new UncheckedIOException("Could not read the attachment", exception);
+        }
+        if (bytes.length == 0) {
+            throw new ResourceNotFoundException("Attachment unavailable");
+        }
+        if (bytes.length > MAX_PDF_PREVIEW_BYTES) {
+            throw new BadRequestException("This PDF exceeds the preview size limit");
+        }
+        fileSignatureValidator.validateFileSignature(new ByteArrayInputStream(bytes), "application/pdf", "pdf");
+        auditFileAccess(file, currentUser, true, ipAddress);
+        return bytes;
+    }
+
+    private FileMetadata requireReadableFile(UUID fileId, AuthenticatedUser user) {
+        FileMetadata file = fileMetadataRepository.findByIdAndDeletedAtIsNull(fileId)
+                .orElseThrow(() -> new ResourceNotFoundException("Attachment unavailable"));
+        fileSecurityService.validateAccess(file, user);
+
+        if (file.getStatus() == FileStatus.DELETED || file.getStatus() == FileStatus.REJECTED || file.getStatus() == FileStatus.FAILED) {
+            throw new ForbiddenException("File cannot be accessed because its status is: " + file.getStatus());
+        }
+        return file;
+    }
+
+    private void auditFileAccess(FileMetadata file, AuthenticatedUser currentUser, boolean isInline, String ipAddress) {
+        User user = currentUser.userId() != null ? userRepository.findById(currentUser.userId()).orElse(null) : null;
+        FileAuditAction action = isInline ? FileAuditAction.FILE_VIEWED : FileAuditAction.FILE_DOWNLOADED;
+        fileAuditService.recordEvent(file.getSchool(), file, user, action, ipAddress,
+                String.format("{\"isInline\":%b,\"fileName\":\"%s\"}", isInline, file.getOriginalFileName()));
     }
 
     @Transactional
@@ -359,11 +407,11 @@ public class FileManagementService {
                     .map(att -> toResponseDto(att.getFile(), att))
                     .toList();
 
-            // Retain only the latest document per category slot (excluding OTHER)
+            // Preserve individual attachments and return only the latest document for single-file slots.
             Map<FileCategory, FileResponseDto> latestByCategory = new LinkedHashMap<>();
             List<FileResponseDto> deduplicatedDtos = new ArrayList<>();
             for (FileResponseDto dto : dtos) {
-                if (dto.category() != null && dto.category() != FileCategory.OTHER) {
+                if (isSingleFileSlot(dto.category())) {
                     if (!latestByCategory.containsKey(dto.category())) {
                         latestByCategory.put(dto.category(), dto);
                         deduplicatedDtos.add(dto);

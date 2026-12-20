@@ -10,6 +10,10 @@ import com.school.erp.entity.notification.NotificationType;
 import com.school.erp.entity.superadmin.School;
 import com.school.erp.entity.student.Student;
 import com.school.erp.entity.student.StudentLeave;
+import com.school.erp.enums.file.FileCategory;
+import com.school.erp.enums.file.FileEntityType;
+import com.school.erp.enums.file.FileStatus;
+import com.school.erp.exception.ConflictException;
 import com.school.erp.exception.ForbiddenException;
 import com.school.erp.exception.ResourceNotFoundException;
 import com.school.erp.repository.superadmin.SchoolRepository;
@@ -21,6 +25,7 @@ import com.school.erp.security.AuthContextService;
 import com.school.erp.security.AuthenticatedUser;
 import com.school.erp.service.academic.AcademicService;
 import com.school.erp.service.notification.NotificationService;
+import com.school.erp.service.file.FileManagementService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +33,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
 
 @Service
 @Transactional(readOnly = true)
@@ -40,6 +47,7 @@ public class StudentLeaveService {
     private final AcademicService academicService;
     private final StudentParentRepository studentParentRepository;
     private final AuthorizationService authorizationService;
+    private final FileManagementService fileManagementService;
 
     @Autowired(required = false)
     private NotificationService notificationService;
@@ -51,7 +59,8 @@ public class StudentLeaveService {
             AuthContextService authContextService,
             AcademicService academicService,
             StudentParentRepository studentParentRepository,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            FileManagementService fileManagementService
     ) {
         this.leaveRepository = leaveRepository;
         this.studentRepository = studentRepository;
@@ -60,6 +69,7 @@ public class StudentLeaveService {
         this.academicService = academicService;
         this.studentParentRepository = studentParentRepository;
         this.authorizationService = authorizationService;
+        this.fileManagementService = fileManagementService;
     }
 
     public List<StudentLeaveResponse> getAllLeaves(Long schoolId, Long studentId) {
@@ -236,21 +246,7 @@ public class StudentLeaveService {
         StudentLeave leave = leaveRepository.findByIdAndSchoolId(id, effectiveSchoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Leave not found"));
 
-        AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
-        if (currentUser != null && currentUser.role() == UserRole.TEACHER) {
-            List<ClassTeacherAssignmentResponse> assignments =
-                    academicService.getMyClassTeacherAssignments(effectiveSchoolId);
-            Long classId = leave.getStudent() != null && leave.getStudent().getSchoolClass() != null
-                    ? leave.getStudent().getSchoolClass().getId() : null;
-            Long sectionId = leave.getStudent() != null ? leave.getStudent().getSectionId() : null;
-
-            boolean isAssigned = classId != null && assignments.stream().anyMatch(a ->
-                    a.classId().equals(classId) && (a.sectionId() == null || a.sectionId().equals(sectionId))
-            );
-            if (!isAssigned) {
-                throw new ForbiddenException("Teachers can only approve or reject leaves for their assigned class and section");
-            }
-        }
+        validateLeaveEditor(leave, effectiveSchoolId);
 
         String oldStatus = leave.getStatus();
         leave.setFromDate(request.fromDate());
@@ -296,6 +292,50 @@ public class StudentLeaveService {
         }
 
         return toResponse(saved);
+    }
+
+    @Transactional
+    public StudentLeaveResponse replaceAttachment(Long id, Long schoolId, UUID previousFileId, UUID fileId) {
+        Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
+        StudentLeave leave = leaveRepository.findByIdAndSchoolId(id, effectiveSchoolId)
+                .orElseThrow(() -> new ResourceNotFoundException("Leave not found"));
+        validateLeaveEditor(leave, effectiveSchoolId);
+
+        if (Objects.equals(leave.getAttachmentFileId(), fileId)) {
+            return toResponse(leave);
+        }
+        if (!Objects.equals(leave.getAttachmentFileId(), previousFileId)) {
+            throw new ConflictException("The attachment changed. Reopen the leave request and try again.");
+        }
+
+        var file = fileManagementService.getFileMetadata(fileId);
+        if (!effectiveSchoolId.equals(file.schoolId()) || file.status() != FileStatus.ACTIVE
+                || file.entityType() != FileEntityType.STUDENT || file.category() != FileCategory.OTHER
+                || !leave.getStudent().getId().equals(file.entityId())) {
+            throw new ForbiddenException("Select a verified supporting document uploaded for this student.");
+        }
+        leave.setAttachmentFileId(file.id());
+        leave.setAttachmentFileName(file.originalFileName());
+        leave.setAttachmentUrl(null);
+        return toResponse(leaveRepository.save(leave));
+    }
+
+    private void validateLeaveEditor(StudentLeave leave, Long effectiveSchoolId) {
+        AuthenticatedUser currentUser = authContextService.getCurrentUserOrNull();
+        if (currentUser != null && currentUser.role() == UserRole.TEACHER) {
+            List<ClassTeacherAssignmentResponse> assignments =
+                    academicService.getMyClassTeacherAssignments(effectiveSchoolId);
+            Long classId = leave.getStudent() != null && leave.getStudent().getSchoolClass() != null
+                    ? leave.getStudent().getSchoolClass().getId() : null;
+            Long sectionId = leave.getStudent() != null ? leave.getStudent().getSectionId() : null;
+
+            boolean isAssigned = classId != null && assignments.stream().anyMatch(a ->
+                    a.classId().equals(classId) && (a.sectionId() == null || a.sectionId().equals(sectionId))
+            );
+            if (!isAssigned) {
+                throw new ForbiddenException("Teachers can only approve or reject leaves for their assigned class and section");
+            }
+        }
     }
 
     @Transactional

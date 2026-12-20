@@ -175,6 +175,30 @@ class FileControllerTest {
 
     @Test
     @WithMockUser
+    void pdfPreviewReturnsBytesWithNoStore() throws Exception {
+        UUID fileId = UUID.randomUUID();
+        byte[] pdf = "%PDF-1.7".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        when(fileManagementService.getPdfPreview(eq(fileId), anyString())).thenReturn(pdf);
+
+        mockMvc.perform(get("/api/v1/files/{fileId}/preview", fileId))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andExpect(content().bytes(pdf))
+                .andExpect(header().string("Cache-Control", "no-store"));
+    }
+
+    @Test
+    @WithMockUser
+    void missingStorageObjectReturnsNotFoundInsteadOfSamplePdf() throws Exception {
+        mockMvc.perform(get("/api/v1/files/mock-s3-download")
+                        .param("bucket", "schooly-dev-files")
+                        .param("key", "missing.pdf"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Attachment unavailable"));
+    }
+
+    @Test
+    @WithMockUser
     @DisplayName("GET /api/v1/files - returns filtered files with pagination")
     void testListFiles_Success() throws Exception {
         UUID fileId = UUID.randomUUID();

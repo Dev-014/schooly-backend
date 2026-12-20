@@ -9,6 +9,7 @@ import com.school.erp.entity.superadmin.School;
 import com.school.erp.enums.file.FileCategory;
 import com.school.erp.enums.file.FileEntityType;
 import com.school.erp.enums.file.FileStatus;
+import com.school.erp.exception.ResourceNotFoundException;
 import com.school.erp.repository.auth.UserRepository;
 import com.school.erp.repository.file.FileAttachmentRepository;
 import com.school.erp.repository.file.FileMetadataRepository;
@@ -20,12 +21,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.io.ByteArrayInputStream;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -152,6 +156,32 @@ class FileManagementServiceTest {
         verify(fileMetadataRepository).save(file);
     }
 
+    @ParameterizedTest
+    @EnumSource(value = FileCategory.class, names = {"HOMEWORK_ATTACHMENT", "SUBMISSION_ATTACHMENT", "STAFF_CERTIFICATE", "OTHER"})
+    void completingAnAttachmentDoesNotSupersedeOtherFilesInItsCategory(FileCategory category) {
+        UUID fileId = UUID.randomUUID();
+        String bucket = "schooly-dev-files";
+        String key = "schools/1/fixtures/" + fileId + ".pdf";
+        FileMetadata file = FileMetadata.builder().id(fileId).school(school).originalFileName("attachment.pdf")
+                .mimeType("application/pdf").fileExtension("pdf").bucketName(bucket).storageKey(key)
+                .status(FileStatus.PENDING_UPLOAD).fileSizeBytes(24L).build();
+        FileAttachment attachment = FileAttachment.builder().school(school).file(file)
+                .entityId(5L).entityType(FileEntityType.HOMEWORK_ASSIGNMENT).category(category).build();
+        byte[] pdf = "%PDF-1.4 attachment".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        when(authContextService.requireCurrentUser()).thenReturn(authUser);
+        when(fileMetadataRepository.findByIdAndDeletedAtIsNull(fileId)).thenReturn(Optional.of(file));
+        when(fileAttachmentRepository.findByFileId(fileId)).thenReturn(Optional.of(attachment));
+        doReturn(true).when(storageProvider).doesObjectExist(bucket, key);
+        doReturn(new com.school.erp.storage.StorageObjectMetadata(pdf.length, "application/pdf", "test",
+                java.time.Instant.now())).when(storageProvider).getObjectMetadata(bucket, key);
+        doAnswer(invocation -> new ByteArrayInputStream(pdf)).when(storageProvider).getObjectInputStream(bucket, key);
+
+        assertEquals(FileStatus.ACTIVE, fileManagementService.completeUpload(fileId, null, "127.0.0.1").status());
+        verify(fileAttachmentRepository, never()).findBySchoolIdAndEntityTypeAndEntityIdAndCategoryOrderByDisplayOrderAsc(
+                any(), any(), any(), any());
+        verify(fileMetadataRepository).save(file);
+    }
+
     @Test
     @DisplayName("Should generate presigned download URL for active file")
     void testGetDownloadUrl_Success() {
@@ -170,11 +200,41 @@ class FileManagementServiceTest {
         when(authContextService.requireCurrentUser()).thenReturn(authUser);
         when(fileMetadataRepository.findByIdAndDeletedAtIsNull(fileId)).thenReturn(Optional.of(file));
 
+        doReturn(true).when(storageProvider).doesObjectExist(file.getBucketName(), file.getStorageKey());
         FileDownloadResponse response = fileManagementService.getDownloadUrl(fileId, true, "127.0.0.1");
 
         assertNotNull(response);
         assertTrue(response.isInline());
         assertTrue(response.downloadUrl().contains("disposition=inline"));
+    }
+
+    @Test
+    void missingAttachmentDoesNotGenerateDownloadUrl() {
+        UUID fileId = UUID.randomUUID();
+        FileMetadata file = FileMetadata.builder().id(fileId).status(FileStatus.ACTIVE)
+                .bucketName("schooly-dev-files").storageKey(fileId + ".pdf").build();
+        when(authContextService.requireCurrentUser()).thenReturn(authUser);
+        when(fileMetadataRepository.findByIdAndDeletedAtIsNull(fileId)).thenReturn(Optional.of(file));
+
+        assertThrows(ResourceNotFoundException.class,
+                () -> fileManagementService.getDownloadUrl(fileId, true, "127.0.0.1"));
+        verify(fileSecurityService).validateAccess(file, authUser);
+        verifyNoInteractions(fileAuditService);
+    }
+
+    @Test
+    void pdfPreviewReturnsTheStoredObjectAfterCheckingAccess() {
+        UUID fileId = UUID.randomUUID();
+        FileMetadata file = FileMetadata.builder().id(fileId).status(FileStatus.ACTIVE)
+                .mimeType("application/pdf").bucketName("schooly-dev-files").storageKey(fileId + ".pdf").build();
+        byte[] bytes = "%PDF-1.7 stored object".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        when(authContextService.requireCurrentUser()).thenReturn(authUser);
+        when(fileMetadataRepository.findByIdAndDeletedAtIsNull(fileId)).thenReturn(Optional.of(file));
+        doReturn(new ByteArrayInputStream(bytes)).when(storageProvider).getObjectInputStream(file.getBucketName(), file.getStorageKey());
+
+        assertArrayEquals(bytes, fileManagementService.getPdfPreview(fileId, "127.0.0.1"));
+        verify(fileSecurityService).validateAccess(file, authUser);
+        verify(fileSignatureValidator).validateFileSignature(any(), eq("application/pdf"), eq("pdf"));
     }
 
     @Test

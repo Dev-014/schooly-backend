@@ -78,8 +78,10 @@ Thumbs.db
 *.local.properties
 application-local.properties
 
-### Deployment / AWS ###
+### Deployment / AWS & Ansible ###
 deploy/aws/ecs-taskdef.generated.json
+deploy/ansible/inventory/hosts.ini
+deploy/ansible/group_vars/all.yml
 
 ### Others ###
 HELP.md

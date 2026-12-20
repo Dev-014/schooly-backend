@@ -2,7 +2,12 @@ package com.school.erp.service.student;
 
 import com.school.erp.dto.academic.ClassTeacherAssignmentResponse;
 import com.school.erp.dto.academic.ClassSubjectAssignmentResponse;
+import com.school.erp.dto.file.FileResponseDto;
 import com.school.erp.dto.student.StudentLeaveRequest;
+import com.school.erp.enums.file.FileCategory;
+import com.school.erp.enums.file.FileEntityType;
+import com.school.erp.enums.file.FileStatus;
+import com.school.erp.exception.ConflictException;
 import com.school.erp.dto.student.StudentLeaveResponse;
 import com.school.erp.entity.academic.SchoolClass;
 import com.school.erp.entity.auth.UserRole;
@@ -20,6 +25,7 @@ import com.school.erp.security.AuthContextHolder;
 import com.school.erp.security.AuthContextService;
 import com.school.erp.security.AuthenticatedUser;
 import com.school.erp.service.academic.AcademicService;
+import com.school.erp.service.file.FileManagementService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,6 +37,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -60,6 +67,9 @@ class StudentLeaveServiceTest {
     @Mock
     private AuthorizationService authorizationService;
 
+    @Mock
+    private FileManagementService fileManagementService;
+
     @InjectMocks
     private StudentLeaveService leaveService;
 
@@ -70,6 +80,44 @@ class StudentLeaveServiceTest {
     private Student student7;
     private StudentLeave leave10;
     private StudentLeave leave7;
+
+    @Test
+    void replaceAttachmentChangesOnlyTheSelectedLeaveAttachment() {
+        UUID previous = UUID.randomUUID();
+        UUID replacement = UUID.randomUUID();
+        leave10.setAttachmentFileId(previous);
+        leave10.setAttachmentUrl("/legacy-link");
+        leave10.setReply("Existing remark");
+        leave7.setAttachmentFileId(previous);
+        when(authContextService.resolveSchoolId(1L)).thenReturn(1L);
+        when(leaveRepository.findByIdAndSchoolId(leave10.getId(), 1L)).thenReturn(Optional.of(leave10));
+        when(fileManagementService.getFileMetadata(replacement)).thenReturn(new FileResponseDto(
+                replacement, 1L, "support.pdf", "application/pdf", "pdf", 100L, FileStatus.ACTIVE,
+                "support.pdf", FileCategory.OTHER, FileEntityType.STUDENT, student10.getId(), 0, 1L, null));
+        when(leaveRepository.save(leave10)).thenReturn(leave10);
+
+        StudentLeaveResponse result = leaveService.replaceAttachment(leave10.getId(), 1L, previous, replacement);
+
+        assertEquals(replacement, result.attachmentFileId());
+        assertEquals("support.pdf", result.attachmentFileName());
+        assertNull(result.attachmentUrl());
+        assertEquals("PENDING", result.status());
+        assertEquals("Existing remark", result.reply());
+        assertEquals(previous, leave7.getAttachmentFileId());
+    }
+
+    @Test
+    void replaceAttachmentRejectsStalePreviousFileId() {
+        UUID previous = UUID.randomUUID();
+        leave10.setAttachmentFileId(previous);
+        when(authContextService.resolveSchoolId(1L)).thenReturn(1L);
+        when(leaveRepository.findByIdAndSchoolId(leave10.getId(), 1L)).thenReturn(Optional.of(leave10));
+
+        assertThrows(ConflictException.class,
+                () -> leaveService.replaceAttachment(leave10.getId(), 1L, UUID.randomUUID(), UUID.randomUUID()));
+        assertEquals(previous, leave10.getAttachmentFileId());
+        verifyNoInteractions(fileManagementService);
+    }
 
     @BeforeEach
     void setUp() {

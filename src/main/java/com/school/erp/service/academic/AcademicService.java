@@ -1188,29 +1188,39 @@ public class AcademicService {
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId);
         Long effectiveYearId = resolveActiveYear(effectiveSchoolId, academicYearId);
 
+        if (effectiveYearId == null) return List.of();
+
+        List<ClassSubjectAssignment> assignments = (classId == null
+                ? classSubjectAssignmentRepository.findBySchoolIdAndAcademicYearId(effectiveSchoolId, effectiveYearId)
+                : classSubjectAssignmentRepository.findBySchoolIdAndSchoolClassIdAndAcademicYearId(effectiveSchoolId, classId, effectiveYearId))
+                .stream()
+                .filter(assignment -> assignment.getSubject() != null && assignment.getSchoolClass() != null)
+                .filter(assignment -> assignment.getStatus() == null || "ACTIVE".equalsIgnoreCase(assignment.getStatus()))
+                .toList();
+        if (assignments.isEmpty()) return List.of();
+
+        record SubjectMapping(Long subjectId, Long classId, Long sectionId) {}
+        java.util.Set<SubjectMapping> assignedMappings = new java.util.HashSet<>();
+        for (ClassSubjectAssignment assignment : assignments) {
+            assignedMappings.add(new SubjectMapping(assignment.getSubject().getId(), assignment.getSchoolClass().getId(),
+                    assignment.getSection() != null ? assignment.getSection().getId() : null));
+        }
+
         List<SubjectDirectoryItemResponse> result = new ArrayList<>();
         java.util.Set<String> processedScheduleKeys = new java.util.HashSet<>();
-        java.util.Set<Long> processedSubjectIds = new java.util.HashSet<>();
 
-        // 1. Live Timetable Entries (Primary Source for Schedule-Aware Subject Offerings)
-        List<TimetableEntry> timetableEntries = effectiveYearId != null
+        // Timetable entries supply teachers for assigned subjects.
+        List<TimetableEntry> timetableEntries = classId == null
                 ? timetableEntryRepository.findBySchoolIdAndAcademicYearId(effectiveSchoolId, effectiveYearId)
-                : timetableEntryRepository.findBySchoolId(effectiveSchoolId);
-
-        if (timetableEntries.isEmpty()) {
-            timetableEntries = timetableEntryRepository.findBySchoolId(effectiveSchoolId);
-        }
+                : timetableEntryRepository.findBySchoolIdAndSchoolClassIdAndAcademicYearId(effectiveSchoolId, classId, effectiveYearId);
 
         for (TimetableEntry te : timetableEntries) {
             Subject sub = te.getSubject();
-            if (sub == null) continue;
+            if (sub == null || (te.getStatus() != null && !"ACTIVE".equalsIgnoreCase(te.getStatus()))) continue;
 
             Long cId = te.getSchoolClass() != null ? te.getSchoolClass().getId() : null;
-            if (classId != null && !classId.equals(cId)) {
-                continue;
-            }
-
             Long sId = te.getSection() != null ? te.getSection().getId() : null;
+            if (!assignedMappings.contains(new SubjectMapping(sub.getId(), cId, sId))) continue;
             Staff teacher = te.getTeacher();
             Long teacherId = teacher != null ? teacher.getId() : null;
 
@@ -1219,7 +1229,6 @@ public class AcademicService {
             if (!processedScheduleKeys.add(scheduleKey)) {
                 continue;
             }
-            processedSubjectIds.add(sub.getId());
 
             String teacherName = null;
             String teacherEmail = null;
@@ -1258,18 +1267,16 @@ public class AcademicService {
         // 2. HR User Assignments (Secondary Source for subject_teacher assignments)
         List<UserAssignment> userAssignments = userAssignmentRepository.findBySchoolIdAndAssignmentTypeAndIsActiveTrue(effectiveSchoolId, "subject_teacher");
         for (UserAssignment ua : userAssignments) {
-            if (ua.getSubjectId() == null) continue;
+            if (ua.getSubjectId() == null || !effectiveYearId.equals(ua.getAcademicSessionId())) continue;
             Long cId = ua.getClassId();
-            if (classId != null && !classId.equals(cId)) {
-                continue;
-            }
             Long sId = ua.getSectionId();
+            if (!assignedMappings.contains(new SubjectMapping(ua.getSubjectId(), cId, sId))) continue;
 
             String lookupPrefix = ua.getSubjectId() + "_" + (cId != null ? cId : 0) + "_" + (sId != null ? sId : 0) + "_";
             boolean alreadyMapped = processedScheduleKeys.stream().anyMatch(k -> k.startsWith(lookupPrefix));
             if (alreadyMapped) continue;
 
-            Optional<Subject> subOpt = subjectRepository.findById(ua.getSubjectId());
+            Optional<Subject> subOpt = subjectRepository.findByIdAndSchoolId(ua.getSubjectId(), effectiveSchoolId);
             if (subOpt.isEmpty()) continue;
             Subject sub = subOpt.get();
 
@@ -1282,15 +1289,14 @@ public class AcademicService {
 
             String scheduleKey = sub.getId() + "_" + (cId != null ? cId : 0) + "_" + (sId != null ? sId : 0) + "_" + (teacherId != null ? teacherId : 0);
             if (!processedScheduleKeys.add(scheduleKey)) continue;
-            processedSubjectIds.add(sub.getId());
 
             String className = null;
             if (cId != null) {
-                className = classRepository.findById(cId).map(SchoolClass::getName).orElse(null);
+                className = classRepository.findByIdAndSchoolId(cId, effectiveSchoolId).map(SchoolClass::getName).orElse(null);
             }
             String sectionName = null;
             if (sId != null) {
-                sectionName = sectionRepository.findById(sId).map(Section::getName).orElse(null);
+                sectionName = sectionRepository.findByIdAndSchoolId(sId, effectiveSchoolId).map(Section::getName).orElse(null);
             }
 
             String teacherName = null;
@@ -1327,15 +1333,10 @@ public class AcademicService {
             ));
         }
 
-        // 3. Class Subject Assignments (Level 2 Syllabus if any exist)
-        List<ClassSubjectAssignment> csaList = effectiveYearId != null
-                ? classSubjectAssignmentRepository.findBySchoolIdAndAcademicYearId(effectiveSchoolId, effectiveYearId)
-                : classSubjectAssignmentRepository.findBySchoolId(effectiveSchoolId);
-        for (ClassSubjectAssignment csa : csaList) {
+        // Include assignments even when no teacher is available.
+        for (ClassSubjectAssignment csa : assignments) {
             Subject sub = csa.getSubject();
-            if (sub == null) continue;
-            Long cId = csa.getSchoolClass() != null ? csa.getSchoolClass().getId() : null;
-            if (classId != null && !classId.equals(cId)) continue;
+            Long cId = csa.getSchoolClass().getId();
             Long sId = csa.getSection() != null ? csa.getSection().getId() : null;
 
             String lookupPrefix = sub.getId() + "_" + (cId != null ? cId : 0) + "_" + (sId != null ? sId : 0) + "_";
@@ -1343,7 +1344,6 @@ public class AcademicService {
             if (alreadyMapped) continue;
 
             processedScheduleKeys.add(lookupPrefix + "0");
-            processedSubjectIds.add(sub.getId());
 
             result.add(new SubjectDirectoryItemResponse(
                     sub.getId(),
@@ -1360,27 +1360,6 @@ public class AcademicService {
                     null, null, null, null, null,
                     sub.getStatus() != null ? sub.getStatus() : "ACTIVE"
             ));
-        }
-
-        // 4. Standalone unassigned subjects (only when no class filter is requested)
-        if (classId == null) {
-            List<Subject> allSchoolSubjects = subjectRepository.findBySchoolId(effectiveSchoolId);
-            for (Subject sub : allSchoolSubjects) {
-                if (!processedSubjectIds.contains(sub.getId())) {
-                    processedSubjectIds.add(sub.getId());
-                    result.add(new SubjectDirectoryItemResponse(
-                            sub.getId(),
-                            sub.getName(),
-                            sub.getCode(),
-                            sub.getType() != null ? sub.getType() : "THEORY",
-                            sub.getCredits(),
-                            sub.getGradeLevel(),
-                            null, null, null, null, null,
-                            null, null, null, null, null,
-                            sub.getStatus() != null ? sub.getStatus() : "ACTIVE"
-                    ));
-                }
-            }
         }
 
         return result;

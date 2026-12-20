@@ -4,9 +4,12 @@ import com.school.erp.dto.academic.BulkTimetableRequest;
 import com.school.erp.dto.academic.TimetableEntryRequest;
 import com.school.erp.dto.academic.TimetableEntryResponse;
 import com.school.erp.entity.academic.AcademicYear;
+import com.school.erp.entity.academic.ClassSubjectAssignment;
 import com.school.erp.entity.academic.SchoolClass;
+import com.school.erp.entity.academic.Subject;
 import com.school.erp.entity.academic.TimetableEntry;
 import com.school.erp.entity.academic.TimetablePeriod;
+import com.school.erp.entity.auth.UserAssignment;
 import com.school.erp.entity.auth.UserRole;
 import com.school.erp.entity.superadmin.School;
 import com.school.erp.exception.ForbiddenException;
@@ -76,6 +79,47 @@ class AcademicServiceTimetableTest {
         period.setStartTime("08:30");
         period.setEndTime("09:15");
         period.setIsBreak(false);
+    }
+
+    @Test
+    void subjectDirectoryUsesClassAssignmentsWithoutRequiringATimetable() {
+        Subject mathematics = new Subject();
+        mathematics.setId(10L);
+        mathematics.setName("Mathematics");
+
+        ClassSubjectAssignment assignment = new ClassSubjectAssignment();
+        assignment.setSubject(mathematics);
+        assignment.setSchoolClass(schoolClass);
+        assignment.setAcademicYear(academicYear);
+
+        Subject unassignedSubject = new Subject();
+        unassignedSubject.setId(11L);
+        TimetableEntry leftoverEntry = new TimetableEntry();
+        leftoverEntry.setSubject(unassignedSubject);
+        leftoverEntry.setSchoolClass(schoolClass);
+        leftoverEntry.setAcademicYear(academicYear);
+
+        UserAssignment oldTeacher = new UserAssignment();
+        oldTeacher.setClassId(1L);
+        oldTeacher.setSubjectId(10L);
+        oldTeacher.setAcademicSessionId(2L);
+
+        when(authContextService.resolveSchoolId(1L)).thenReturn(1L);
+        when(classSubjectAssignmentRepository.findBySchoolIdAndSchoolClassIdAndAcademicYearId(1L, 1L, 1L))
+                .thenReturn(List.of(assignment));
+        when(timetableEntryRepository.findBySchoolIdAndSchoolClassIdAndAcademicYearId(1L, 1L, 1L))
+                .thenReturn(List.of(leftoverEntry));
+        when(userAssignmentRepository.findBySchoolIdAndAssignmentTypeAndIsActiveTrue(1L, "subject_teacher"))
+                .thenReturn(List.of(oldTeacher));
+
+        var directory = academicService.getSubjectDirectory(1L, 1L, 1L);
+
+        assertEquals(1, directory.size());
+        assertEquals(10L, directory.get(0).subjectId());
+        assertEquals(1L, directory.get(0).classId());
+        assertNull(directory.get(0).teacherId());
+        verifyNoInteractions(subjectRepository);
+        verify(timetableEntryRepository, never()).findBySchoolId(any());
     }
 
     @Test

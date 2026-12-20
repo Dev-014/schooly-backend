@@ -113,12 +113,13 @@ public class MockStorageProvider implements ObjectStorageProvider {
     @Override
     public boolean doesObjectExist(String bucket, String key) {
         String fullKey = bucket + "/" + key;
-        if (metadataStore.containsKey(fullKey) || objectStore.containsKey(fullKey)) {
+        byte[] content = objectStore.get(fullKey);
+        if (content != null && content.length > 0) {
             return true;
         }
         try {
             Path targetPath = resolveDiskPath(bucket, key);
-            return Files.exists(targetPath) && Files.isRegularFile(targetPath);
+            return Files.isRegularFile(targetPath) && Files.size(targetPath) > 0;
         } catch (Exception e) {
             return false;
         }

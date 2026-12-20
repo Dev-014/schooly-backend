@@ -6,6 +6,7 @@ import com.school.erp.dto.file.*;
 import com.school.erp.enums.file.FileCategory;
 import com.school.erp.enums.file.FileEntityType;
 import com.school.erp.enums.file.FileStatus;
+import com.school.erp.exception.ResourceNotFoundException;
 import com.school.erp.security.PermissionRequired;
 import com.school.erp.security.AuthContextService;
 import com.school.erp.service.file.FileManagementService;
@@ -18,6 +19,8 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
@@ -121,6 +124,9 @@ public class FileController {
                 try (InputStream is = objectStorageProvider.getObjectInputStream(bucket, key)) {
                     bytes = is.readAllBytes();
                 }
+                if (bytes.length == 0) {
+                    throw new ResourceNotFoundException("Attachment unavailable");
+                }
 
                 org.springframework.http.HttpHeaders headers = new org.springframework.http.HttpHeaders();
                 String contentType = metadata.contentType();
@@ -137,20 +143,10 @@ public class FileController {
                 );
                 return new ResponseEntity<>(bytes, headers, org.springframework.http.HttpStatus.OK);
             }
-        } catch (Exception e) {
-            log.error("Failed to serve mock file download for key {}: {}", key, e.getMessage());
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException("Could not read the attachment", e);
         }
-
-        byte[] samplePdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 44 >>\nstream\nBT /F1 24 Tf 100 700 Td (Schooly Document Preview) ET\nendstream\nendobj\nxref\n0 5\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000214 00000 n \ntrailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n309\n%%EOF".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-
-        org.springframework.http.HttpHeaders headers = new org.springframework.http.HttpHeaders();
-        headers.setContentType(org.springframework.http.MediaType.APPLICATION_PDF);
-        headers.setContentDisposition(
-                "inline".equalsIgnoreCase(disposition)
-                        ? org.springframework.http.ContentDisposition.inline().filename(file).build()
-                        : org.springframework.http.ContentDisposition.attachment().filename(file).build()
-        );
-        return new ResponseEntity<>(samplePdf, headers, org.springframework.http.HttpStatus.OK);
+        throw new ResourceNotFoundException("Attachment unavailable");
     }
 
     @PostMapping("/{fileId}/complete")
@@ -211,6 +207,26 @@ public class FileController {
         String clientIp = servletRequest.getRemoteAddr();
         FileDownloadResponse response = fileManagementService.getDownloadUrl(fileId, preview, clientIp);
         return ResponseEntity.ok(ApiResponse.success(response, "Presigned download URL generated"));
+    }
+
+    @GetMapping("/{fileId}/preview")
+    @PermissionRequired({
+            "files.file.download",
+            "files.file.view",
+            "income.transaction.view",
+            "expense.transaction.view",
+            "homework.homework_list.view",
+            "homework.classwork.view",
+            "leave_management.student_leaves.view",
+            "leave_management.staff_leaves.view"
+    })
+    @Operation(summary = "Read a PDF for an authenticated document preview")
+    public ResponseEntity<byte[]> getPdfPreview(@PathVariable UUID fileId, HttpServletRequest servletRequest) {
+        byte[] pdf = fileManagementService.getPdfPreview(fileId, servletRequest.getRemoteAddr());
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .contentType(MediaType.APPLICATION_PDF)
+                .body(pdf);
     }
 
     @GetMapping
