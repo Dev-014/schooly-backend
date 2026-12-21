@@ -19,9 +19,9 @@ public class RoleSyncService {
 
     private final RoleRepository roleRepository;
     private final UserRoleMappingRepository userRoleMappingRepository;
+    private final org.springframework.cache.CacheManager cacheManager;
 
     @Transactional
-    @org.springframework.cache.annotation.CacheEvict(value = com.school.erp.config.CacheConfig.CACHE_USER_PERMISSIONS, allEntries = true)
     public void syncUserSchoolRole(UserSchoolRole userSchoolRole) {
         if (userSchoolRole == null || userSchoolRole.getUser() == null) {
             return;
@@ -51,10 +51,21 @@ public class RoleSyncService {
                 newMapping.setRole(roleOpt.get());
                 newMapping.setActive("ACTIVE".equalsIgnoreCase(userSchoolRole.getStatus()));
                 userRoleMappingRepository.save(newMapping);
+                evictUserPermissionCache(schoolId, userId);
                 log.info("Synchronized legacy role {} to new role mapping {} for user {}", userSchoolRole.getRole(), roleId, userId);
             } else {
                 log.warn("Target role entity not found for role ID: {}", roleId);
             }
+        }
+    }
+
+    private void evictUserPermissionCache(Long schoolId, Long userId) {
+        if (cacheManager == null || schoolId == null || userId == null) {
+            return;
+        }
+        org.springframework.cache.Cache cache = cacheManager.getCache(com.school.erp.config.CacheConfig.CACHE_USER_PERMISSIONS);
+        if (cache != null) {
+            cache.evict(schoolId + "_" + userId);
         }
     }
 

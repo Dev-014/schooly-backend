@@ -2,16 +2,24 @@ package com.school.erp.exception;
 
 import com.school.erp.api.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.http.converter.HttpMessageNotWritableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.stream.Collectors;
@@ -94,6 +102,14 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(ApiResponse.error(exception.getMessage()));
     }
 
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<ApiResponse<Void>> handleIllegalState(
+            IllegalStateException exception,
+            HttpServletRequest request
+    ) {
+        return ResponseEntity.badRequest().body(ApiResponse.error(exception.getMessage()));
+    }
+
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<ApiResponse<Void>> handleConflict(
             ConflictException exception,
@@ -155,15 +171,74 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.error("Resource not found."));
     }
 
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public void handleAsyncRequestNotUsable(
+            AsyncRequestNotUsableException exception,
+            HttpServletRequest request
+    ) {
+        log.debug("Client disconnected during async/SSE response at [{} {}]: {}",
+                request.getMethod(), request.getRequestURI(), exception.getMessage());
+    }
+
+    @ExceptionHandler(AsyncRequestTimeoutException.class)
+    public void handleAsyncRequestTimeout(
+            AsyncRequestTimeoutException exception,
+            HttpServletRequest request
+    ) {
+        log.debug("Async/SSE request timed out at [{} {}]",
+                request.getMethod(), request.getRequestURI());
+    }
+
+    @ExceptionHandler(HttpMessageNotWritableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleHttpMessageNotWritable(
+            HttpMessageNotWritableException exception,
+            HttpServletRequest request
+    ) {
+        if (isSseOrCommittedResponse(request)) {
+            log.debug("Suppressed non-writable response error on SSE/committed stream at [{} {}]: {}",
+                    request.getMethod(), request.getRequestURI(), exception.getMessage());
+            return null;
+        }
+        log.error("Response serialization error at [{} {}]: {}",
+                request.getMethod(), request.getRequestURI(), exception.getMessage(), exception);
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(ApiResponse.error("An unexpected server error occurred. Please try again later."));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleGeneric(
             Exception exception,
             HttpServletRequest request
     ) {
+        if (isSseOrCommittedResponse(request)) {
+            log.debug("Suppressed generic error response on SSE/committed stream at [{} {}]: {}",
+                    request.getMethod(), request.getRequestURI(), exception.getMessage());
+            return null;
+        }
         // Full details go to server logs only — never leak internals to the client
         log.error("Unhandled exception at [{} {}]: {}", request.getMethod(), request.getRequestURI(), exception.getMessage(), exception);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ApiResponse.error("An unexpected server error occurred. Please try again later."));
+    }
+
+    private boolean isSseOrCommittedResponse(HttpServletRequest request) {
+        String accept = request.getHeader(HttpHeaders.ACCEPT);
+        if (accept != null && accept.contains(MediaType.TEXT_EVENT_STREAM_VALUE)) {
+            return true;
+        }
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
+            HttpServletResponse response = attrs.getResponse();
+            if (response != null) {
+                if (response.isCommitted()) {
+                    return true;
+                }
+                String contentType = response.getContentType();
+                if (contentType != null && contentType.contains(MediaType.TEXT_EVENT_STREAM_VALUE)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private String formatFieldError(FieldError error) {

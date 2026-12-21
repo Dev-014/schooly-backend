@@ -41,8 +41,9 @@ public class NotificationSseService {
 
         try {
             emitter.send(SseEmitter.event().name("connected").data("ok"));
-        } catch (IOException ex) {
+        } catch (Exception ex) {
             removeEmitter.run();
+            completeQuietly(emitter);
         }
         return emitter;
     }
@@ -61,8 +62,9 @@ public class NotificationSseService {
         for (SseEmitter emitter : emitters) {
             try {
                 emitter.send(SseEmitter.event().name("notification").data(payload));
-            } catch (IOException ex) {
+            } catch (Exception ex) {
                 remove(userId, emitter);
+                completeQuietly(emitter);
             }
         }
     }
@@ -79,8 +81,16 @@ public class NotificationSseService {
                     emitter.send(SseEmitter.event().comment("keepalive"));
                 } catch (Exception ex) {
                     remove(userId, emitter);
+                    completeQuietly(emitter);
                 }
             }
+        }
+    }
+
+    private void completeQuietly(SseEmitter emitter) {
+        try {
+            emitter.complete();
+        } catch (Exception ignored) {
         }
     }
 

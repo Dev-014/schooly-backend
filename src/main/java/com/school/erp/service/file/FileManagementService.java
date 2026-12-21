@@ -86,10 +86,7 @@ public class FileManagementService {
         String extension = fileValidationService.extractExtension(request.fileName());
         UUID fileId = UUID.randomUUID();
 
-        // Strictly segregate S3 folders per use-case
-        String folderPath = fileStoragePathService.resolveFolderPath(schoolId, request.entityType(), request.entityId(), request.category());
-        storageProvider.createFolder(defaultBucketName, folderPath);
-
+        // S3 creates prefixes automatically on PUT; avoid a slow synchronous folder marker PUT per upload init.
         String storageKey = fileStoragePathService.generateObjectKey(
                 schoolId, request.entityType(), request.entityId(), request.category(), fileId, extension);
 

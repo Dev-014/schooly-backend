@@ -264,6 +264,33 @@ public class FeeDueServiceImpl implements FeeDueService {
         return getStudentDues(studentId, schoolId, null);
     }
 
+    @Override
+    @Transactional
+    public void generateBaseDuesForNewStudent(Long studentId, Long schoolId) {
+        Student student = studentRepository.findById(studentId)
+                .orElseThrow(() -> new RuntimeException("Student not found"));
+
+        if (student.getSchoolClass() == null || student.getAcademicYearId() == null) {
+            return;
+        }
+
+        List<FeeStructure> structures = feeStructureRepository.findBySchoolIdAndAcademicYearId(schoolId, student.getAcademicYearId());
+        FeeStructure activeStructure = structures.stream()
+                .filter(fs -> Boolean.TRUE.equals(fs.getIsActive()) && fs.getSchoolClass() != null && fs.getSchoolClass().getId().equals(student.getSchoolClass().getId()))
+                .findFirst()
+                .orElse(null);
+
+        if (activeStructure == null) {
+            return;
+        }
+
+        CollectionPlan collectionPlan = activeStructure.getCollectionPlan();
+        List<FeeDue> newDues = createDuesForStudent(student, activeStructure, collectionPlan);
+        if (!newDues.isEmpty()) {
+            feeDueRepository.saveAll(newDues);
+        }
+    }
+
     private List<FeeDue> createDuesForStudent(Student student, FeeStructure activeStructure, CollectionPlan collectionPlan) {
         List<FeeDue> newDues = new ArrayList<>();
 

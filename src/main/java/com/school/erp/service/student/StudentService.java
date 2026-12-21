@@ -34,6 +34,9 @@ import java.util.List;
 @Transactional(readOnly = true)
 public class StudentService {
 
+    private static final org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder DEFAULT_PASSWORD_ENCODER =
+            new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder();
+
     private final StudentRepository studentRepository;
     private final SchoolRepository schoolRepository;
     private final SchoolClassRepository schoolClassRepository;
@@ -212,12 +215,12 @@ public class StudentService {
         student = studentRepository.save(student);
         
         try {
-            feeDueService.generateBaseDuesForStudent(student.getId(), effectiveSchoolId);
+            feeDueService.generateBaseDuesForNewStudent(student.getId(), effectiveSchoolId);
         } catch (Exception e) {
             log.error("Failed to generate base dues for studentId={}: {}", student.getId(), e.getMessage(), e);
         }
 
-        linkParentAccount(student, effectiveSchoolId);
+        linkParentAccount(student, effectiveSchoolId, true);
 
         return toResponse(student);
     }
@@ -505,6 +508,10 @@ public class StudentService {
     }
 
     public void linkParentAccount(Student student, Long schoolId) {
+        linkParentAccount(student, schoolId, false);
+    }
+
+    private void linkParentAccount(Student student, Long schoolId, boolean isNewStudent) {
         String phone = (student.getGuardianPhone() != null && !student.getGuardianPhone().isBlank())
                 ? student.getGuardianPhone().trim()
                 : ((student.getFatherPhone() != null && !student.getFatherPhone().isBlank())
@@ -532,8 +539,7 @@ public class StudentService {
             user.setName(parentName);
             user.setEmail(student.getGuardianEmail());
             user.setStatus("ACTIVE");
-            org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder();
-            user.setPasswordHash(encoder.encode("schooly123")); // Default password
+            user.setPasswordHash(DEFAULT_PASSWORD_ENCODER.encode("schooly123")); // Default password
             user = userRepository.save(user);
         } else {
             // Overwrite name to match the latest admission (as per user preference)
@@ -556,16 +562,19 @@ public class StudentService {
             roleSyncService.syncUserSchoolRole(usr);
         }
 
-        // 3. Unlink any previous parent if phone changed
-        List<StudentParent> existingLinks = studentParentRepository.findByIdStudentId(student.getId());
-        for (StudentParent sp : existingLinks) {
-            if (sp.getParentUser() != null && !sp.getParentUser().getId().equals(user.getId())) {
-                studentParentRepository.delete(sp);
+        // 3. Unlink any previous parent if phone changed (skip for newly created students)
+        boolean isLinked = false;
+        if (!isNewStudent) {
+            List<StudentParent> existingLinks = studentParentRepository.findByIdStudentId(student.getId());
+            for (StudentParent sp : existingLinks) {
+                if (sp.getParentUser() != null && !sp.getParentUser().getId().equals(user.getId())) {
+                    studentParentRepository.delete(sp);
+                }
             }
+            isLinked = studentParentRepository.findByIdParentUserIdAndStudentId(user.getId(), student.getId()).isPresent();
         }
 
         // 4. Link Student and Parent
-        boolean isLinked = studentParentRepository.findByIdParentUserIdAndStudentId(user.getId(), student.getId()).isPresent();
         if (!isLinked) {
             StudentParent link = new StudentParent();
             link.setId(new StudentParentId(student.getId(), user.getId()));

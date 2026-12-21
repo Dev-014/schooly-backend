@@ -73,7 +73,13 @@ public class FileValidationService {
     }
 
     public void validateUploadRequest(Long schoolId, FileUploadInitRequest request) {
+        if (request.fileName() != null && (request.fileName().contains("..") || request.fileName().contains("/") || request.fileName().contains("\\"))) {
+            throw new BadRequestException("Invalid file name");
+        }
         String extension = extractExtension(request.fileName());
+        if (request.contentType() == null || request.contentType().isBlank() || !request.contentType().contains("/")) {
+            throw new BadRequestException("Invalid content type");
+        }
 
         if (request.entityType() == FileEntityType.INCOME || request.entityType() == FileEntityType.EXPENSE) {
             String expectedMimeType = ACCOUNTING_MIME_TYPES.get(extension);
