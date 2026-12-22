@@ -45,8 +45,13 @@ public class SchoolImportController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     public ApiResponse<Job> upload(@PathVariable long schoolId, @RequestParam String dataset,
                                   @RequestParam int version, @RequestParam(required = false) Long academicYearId,
+                                  @RequestParam(required = false) Long classId,
+                                  @RequestParam(required = false) Long sectionId,
+                                  @RequestParam(required = false) String roleId,
                                   @RequestParam MultipartFile file) {
-        return ApiResponse.success(imports.upload(schoolId, dataset, version, academicYearId, file), "CSV queued for validation");
+        return ApiResponse.success(
+                imports.upload(schoolId, dataset, version, academicYearId, classId, sectionId, roleId, file),
+                "CSV queued for validation");
     }
 
     @GetMapping("/jobs")

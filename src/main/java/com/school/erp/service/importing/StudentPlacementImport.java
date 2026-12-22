@@ -59,8 +59,25 @@ class StudentPlacementImport {
     }
 
     Plan plan(long schoolId, Long yearId, List<Map<String, String>> rows, String sourceDigest) {
+        return plan(schoolId, yearId, null, null, rows, sourceDigest);
+    }
+
+    Plan plan(long schoolId, Long yearId, Long targetClassId, Long targetSectionId,
+              List<Map<String, String>> rows, String sourceDigest) {
         requireActiveYear(schoolId, yearId);
         var placements = placements(schoolId);
+        Placement targetPlacement = null;
+        if (targetClassId != null || targetSectionId != null) {
+            if (targetClassId == null || targetSectionId == null) {
+                throw new BadRequestException("Select both a class and a section for class-wise student import.");
+            }
+            var candidate = new Placement(targetClassId, targetSectionId);
+            boolean exists = placements.values().stream().flatMap(List::stream).anyMatch(candidate::equals);
+            if (!exists) {
+                throw new BadRequestException("Selected class and section do not exist together in this school.");
+            }
+            targetPlacement = candidate;
+        }
         var existing = students(schoolId);
         var seen = new HashSet<String>();
         var possibleIdentities = new HashSet<PossibleIdentity>();
@@ -81,6 +98,9 @@ class StudentPlacementImport {
         var inserts = new ArrayList<Incoming>();
         var updates = new ArrayList<Incoming>();
         var effect = new StringBuilder(sourceDigest).append('|').append(yearId);
+        if (targetPlacement != null) {
+            effect.append("|target:").append(targetPlacement.classId()).append(':').append(targetPlacement.sectionId());
+        }
         int quota = entitlements.getMaxAllowedStudents(schoolId);
         long currentCount = existing.values().stream().mapToLong(List::size).sum();
         int creates = 0;
@@ -89,7 +109,7 @@ class StudentPlacementImport {
         for (var row : rows) {
             long number = Long.parseLong(row.get("_row"));
             try {
-                var incoming = incoming(row, placements);
+                var incoming = incoming(row, placements, targetPlacement);
                 String key = SchoolImportCsv.key(incoming.admissionNo());
                 if (!key.isEmpty() && !seen.add(key)) {
                     throw new InvalidRow("admission_no", "Admission number is repeated in this file.");
@@ -278,11 +298,9 @@ class StudentPlacementImport {
         return entries;
     }
 
-    private Incoming incoming(Map<String, String> row, Map<List<String>, List<Placement>> placements) {
-        for (String field : List.of("first_name", "class_name", "section_name")) {
-            if (row.get(field).isBlank()) {
-                throw new InvalidRow(field, "This field is required.");
-            }
+    private Incoming incoming(Map<String, String> row, Map<List<String>, List<Placement>> placements, Placement targetPlacement) {
+        if (row.get("first_name").isBlank()) {
+            throw new InvalidRow("first_name", "This field is required.");
         }
         if (row.get("admission_no").isBlank()) {
             // No admission number to match on: name and date of birth detect re-uploads of the same student.
@@ -300,10 +318,39 @@ class StudentPlacementImport {
                 throw new InvalidRow(limit.getKey(), "Value exceeds the allowed length.");
             }
         }
-        var key = List.of(SchoolImportCsv.key(row.get("class_name")), SchoolImportCsv.key(row.get("section_name")));
-        var candidates = placements.getOrDefault(key, List.of());
-        if (candidates.size() != 1) {
-            throw new InvalidRow("section_name", "Choose an existing, unambiguous class and section in this school.");
+        String className = row.getOrDefault("class_name", "");
+        String sectionName = row.getOrDefault("section_name", "");
+        Placement resolvedPlacement;
+        if (targetPlacement != null) {
+            if (className.isBlank() && sectionName.isBlank()) {
+                resolvedPlacement = targetPlacement;
+            } else if (className.isBlank() || sectionName.isBlank()) {
+                throw new InvalidRow("section_name",
+                        "Leave both class_name and section_name blank to use the selected class and section, or provide both matching values.");
+            } else {
+                var key = List.of(SchoolImportCsv.key(className), SchoolImportCsv.key(sectionName));
+                var candidates = placements.getOrDefault(key, List.of());
+                if (candidates.size() != 1) {
+                    throw new InvalidRow("section_name", "Choose an existing, unambiguous class and section in this school.");
+                }
+                if (!candidates.get(0).equals(targetPlacement)) {
+                    throw new InvalidRow("section_name",
+                            "Row class and section do not match the selected upload target. Leave blank to import into the selected class and section.");
+                }
+                resolvedPlacement = targetPlacement;
+            }
+        } else {
+            for (String field : List.of("class_name", "section_name")) {
+                if (row.getOrDefault(field, "").isBlank()) {
+                    throw new InvalidRow(field, "This field is required.");
+                }
+            }
+            var key = List.of(SchoolImportCsv.key(className), SchoolImportCsv.key(sectionName));
+            var candidates = placements.getOrDefault(key, List.of());
+            if (candidates.size() != 1) {
+                throw new InvalidRow("section_name", "Choose an existing, unambiguous class and section in this school.");
+            }
+            resolvedPlacement = candidates.get(0);
         }
         String guardianName = row.getOrDefault("guardian_name", "");
         String guardianRelation = row.getOrDefault("guardian_relation", "");
@@ -333,7 +380,7 @@ class StudentPlacementImport {
             details.put(limit.getKey(), value);
         }
         return new Incoming(row.get("admission_no"), row.get("first_name"), row.get("last_name"),
-                normalizeGender(row.get("gender")), date(row, "date_of_birth"), date(row, "admission_date"), candidates.get(0),
+                normalizeGender(row.get("gender")), date(row, "date_of_birth"), date(row, "admission_date"), resolvedPlacement,
                 guardianName, guardianRelation, guardianPhone, guardianEmail, guardianOccupation, Map.copyOf(details));
     }
 

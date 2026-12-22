@@ -33,6 +33,10 @@ final class SchoolImportCsv {
     record Parsed(String digest, List<Map<String, String>> rows) {}
 
     static Parsed parse(MultipartFile file, List<String> headers) {
+        return parse(file, headers, List.of());
+    }
+
+    static Parsed parse(MultipartFile file, List<String> headers, List<String> optionalHeaders) {
         if (file == null || file.isEmpty() || file.getSize() > MAX_BYTES) {
             throw new BadRequestException("Upload a non-empty CSV file up to 5 MiB.");
         }
@@ -53,15 +57,24 @@ final class SchoolImportCsv {
                     .get();
             List<Map<String, String>> rows = new ArrayList<>();
             try (var parser = format.parse(new java.io.StringReader(csv))) {
-                if (!new HashSet<>(parser.getHeaderNames()).equals(new HashSet<>(headers))) {
+                var actualHeaders = new HashSet<>(parser.getHeaderNames());
+                var requiredHeaders = new HashSet<>(headers);
+                var allowedHeaders = new HashSet<>(headers);
+                allowedHeaders.addAll(optionalHeaders);
+                if (!actualHeaders.containsAll(requiredHeaders) || !allowedHeaders.containsAll(actualHeaders)) {
                     throw new BadRequestException("CSV headers must match the selected template.");
                 }
+                List<String> presentOptionalHeaders = optionalHeaders.stream()
+                        .filter(actualHeaders::contains)
+                        .toList();
+                List<String> headersToRead = new ArrayList<>(headers);
+                headersToRead.addAll(presentOptionalHeaders);
                 for (var record : parser) {
                     if (!record.isConsistent()) {
                         throw new BadRequestException("CSV data row " + record.getRecordNumber() + " has the wrong number of fields.");
                     }
                     Map<String, String> row = new LinkedHashMap<>();
-                    for (String header : headers) {
+                    for (String header : headersToRead) {
                         String raw = record.get(header);
                         boolean multiline = TEXT_COLUMNS.contains(header);
                         if (raw.length() > MAX_CELL_LENGTH || raw.chars().anyMatch(character ->
@@ -75,6 +88,9 @@ final class SchoolImportCsv {
                                     + ", field " + header + " uses scientific notation. Export identifiers as text.");
                         }
                         row.put(header, value);
+                    }
+                    for (String missingOptional : optionalHeaders) {
+                        row.putIfAbsent(missingOptional, "");
                     }
                     if (row.values().stream().anyMatch(value -> !value.isEmpty())) {
                         if (rows.size() >= MAX_ROWS) {

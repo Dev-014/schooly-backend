@@ -132,6 +132,25 @@ class SchoolMasterImport {
     }
 
     SchoolImportService.Plan staff(long schoolId, List<Map<String, String>> rows, String digest) {
+        return staff(schoolId, null, rows, digest);
+    }
+
+    SchoolImportService.Plan staff(long schoolId, String targetRoleId, List<Map<String, String>> rows, String digest) {
+        String normalizedRoleId = (targetRoleId == null || targetRoleId.isBlank()) ? null : targetRoleId.strip();
+        String targetRoleName = null;
+        if (normalizedRoleId != null) {
+            var matchedRoles = jdbc.queryForList("""
+                    SELECT name FROM roles
+                    WHERE id = ? AND is_active = true
+                      AND (school_id IS NULL OR school_id = ?)
+                      AND upper(archetype) IN ('STAFF', 'SCHOOL_ADMIN')
+                    """, String.class, normalizedRoleId, schoolId);
+            if (matchedRoles.size() != 1) {
+                throw new com.school.erp.exception.BadRequestException(
+                        "Selected role is not active or not valid for staff imports in this school.");
+            }
+            targetRoleName = matchedRoles.get(0);
+        }
         var departments = jdbc.query("""
                 SELECT id, name FROM school_departments WHERE school_id = ? AND upper(status) = 'ACTIVE'
                 """, (rs, n) -> new HrReference(rs.getLong(1), rs.getString(2), null), schoolId);
@@ -154,7 +173,7 @@ class SchoolMasterImport {
             if (rs.getString(1) != null && !rs.getString(1).isBlank()) knownPhones.add(key(rs.getString(1)));
             if (rs.getString(2) != null && !rs.getString(2).isBlank()) knownEmails.add(key(rs.getString(2)));
         }, schoolId);
-        var report = new ImportReview(digest);
+        var report = new ImportReview(normalizedRoleId == null ? digest : digest + "|role:" + normalizedRoleId);
         var seen = new HashSet<String>();
         var inserts = new ArrayList<Object[]>();
         for (var row : rows) {
@@ -167,6 +186,9 @@ class SchoolMasterImport {
                 String last = field(row, "last_name", 100, false);
                 String phone = field(row, "phone", 20, false);
                 String email = email(row);
+                if (normalizedRoleId != null && phone.isEmpty()) {
+                    throw new Invalid("phone", "Phone number is required when assigning a role during staff import.");
+                }
                 if (code.isEmpty()) {
                     // No code to match on, so a phone or email is needed to detect re-uploads of the same person.
                     if (phone.isEmpty() && email.isEmpty()) {
@@ -181,7 +203,7 @@ class SchoolMasterImport {
                 var designation = reference(row, "designation", designationOptions);
                 Long departmentId = department == null ? null : department.id();
                 Long designationId = designation == null ? null : designation.id();
-                var resolution = java.util.Arrays.asList(departmentId, designationId);
+                var resolution = java.util.Arrays.asList(departmentId, designationId, normalizedRoleId);
                 Staff prior = code.isEmpty() ? null : existing.get(key(code));
                 if (prior == null) {
                     // A new profile must not reuse another staff member's phone or email, with or without a code.
@@ -207,8 +229,14 @@ class SchoolMasterImport {
                 inserts.add(new Object[]{schoolId, code, first, last, departmentId, designationId,
                         department == null ? null : department.name(), designation == null ? null : designation.name(),
                         joining, phone, email});
-                report.create(row, code.isEmpty() ? "Create staff profile with an automatic staff code." : "Create staff profile.",
-                        resolution, "staffProfiles");
+                String createMessage = code.isEmpty()
+                        ? (targetRoleName != null
+                                ? "Create staff profile with role " + targetRoleName + " and an automatic staff code."
+                                : "Create staff profile with an automatic staff code.")
+                        : (targetRoleName != null
+                                ? "Create staff profile with role " + targetRoleName + "."
+                                : "Create staff profile.");
+                report.create(row, createMessage, resolution, "staffProfiles");
             } catch (Invalid error) {
                 report.block(row, error);
             }
@@ -231,7 +259,44 @@ class SchoolMasterImport {
                 statement.setObject(index + 1, values[index]);
             }
             });
+            if (normalizedRoleId != null) {
+                assignRoleToImportedStaff(schoolId, normalizedRoleId, inserts);
+            }
         });
+    }
+
+    private void assignRoleToImportedStaff(long schoolId, String roleId, List<Object[]> inserts) {
+        for (var values : inserts) {
+            String staffCode = (String) values[1];
+            String firstName = (String) values[2];
+            String lastName = (String) values[3];
+            String phone = (String) values[9];
+            String email = (String) values[10];
+            if (phone == null || phone.isBlank()) {
+                continue;
+            }
+            String fullName = (blank(firstName) + " " + blank(lastName)).strip();
+            var existingUsers = jdbc.queryForList("SELECT id FROM users WHERE phone = ?", Long.class, phone);
+            Long userId = existingUsers.isEmpty()
+                    ? jdbc.queryForObject("""
+                            INSERT INTO users (phone, name, email, status)
+                            VALUES (?, NULLIF(?, ''), NULLIF(?, ''), 'ACTIVE')
+                            RETURNING id
+                            """, Long.class, phone, fullName, blank(email))
+                    : existingUsers.get(0);
+            jdbc.update("""
+                    UPDATE staff SET user_id = ?
+                    WHERE school_id = ? AND lower(trim(staff_code)) = lower(trim(?))
+                    """, userId, schoolId, staffCode);
+            jdbc.update("""
+                    INSERT INTO user_role_mappings (school_id, user_id, role_id, is_active)
+                    SELECT ?, ?, ?, true
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM user_role_mappings
+                        WHERE school_id = ? AND user_id = ? AND role_id = ? AND is_active = true
+                    )
+                    """, schoolId, userId, roleId, schoolId, userId, roleId);
+        }
     }
 
     SchoolImportService.Plan subjects(long schoolId, List<Map<String, String>> rows, String digest) {

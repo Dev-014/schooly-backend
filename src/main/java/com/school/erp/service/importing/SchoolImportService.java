@@ -27,9 +27,10 @@ import java.util.UUID;
 public class SchoolImportService {
     private static final String STUDENTS = "STUDENTS_AND_PLACEMENTS";
     private static final List<String> STUDENT_HEADERS = List.of("admission_no", "first_name", "last_name",
-            "date_of_birth", "gender", "admission_date", "class_name", "section_name",
+            "date_of_birth", "gender", "admission_date",
             "guardian_name", "guardian_relation", "guardian_phone", "guardian_email", "guardian_occupation",
             "roll_number", "blood_group", "religion", "nationality", "previous_school", "address", "permanent_address");
+    private static final List<String> STUDENT_OPTIONAL_HEADERS = List.of("class_name", "section_name");
 
     private final AuthContextService auth;
     private final JdbcTemplate jdbc;
@@ -86,7 +87,12 @@ public class SchoolImportService {
             recordsToCreate = recordsToCreate == null ? Map.of() : Map.copyOf(recordsToCreate);
         }
     }
-    public record Job(long id, String dataset, String status, Preview preview, Long academicYearId, String message) {}
+    public record Job(long id, String dataset, String status, Preview preview, Long academicYearId, String message,
+                      Long targetClassId, Long targetSectionId, String targetRoleId) {
+        public Job(long id, String dataset, String status, Preview preview, Long academicYearId, String message) {
+            this(id, dataset, status, preview, academicYearId, message, null, null, null);
+        }
+    }
     public record Page<T>(List<T> items, int offset, boolean hasMore) {}
     record Plan(Preview preview, List<RowResult> results, Runnable apply) {}
     private record Stored(Job job, String stagedRows, boolean hasStaging, boolean expired, Long uploader, Long confirmer,
@@ -116,6 +122,12 @@ public class SchoolImportService {
 
     @Transactional
     public Job upload(long schoolId, String dataset, int version, Long yearId, MultipartFile file) {
+        return upload(schoolId, dataset, version, yearId, null, null, null, file);
+    }
+
+    @Transactional
+    public Job upload(long schoolId, String dataset, int version, Long yearId,
+                      Long targetClassId, Long targetSectionId, String targetRoleId, MultipartFile file) {
         var actor = auth.requireCurrentUser();
         authorize(schoolId, actor);
         var template = DATASETS.stream().filter(item -> !item.code().equals("GUARDIANS_AND_LINKS"))
@@ -125,13 +137,16 @@ public class SchoolImportService {
         if (STUDENTS.equals(dataset) != (yearId != null)) {
             throw new BadRequestException("Only student imports require an academic year.");
         }
-        var csv = SchoolImportCsv.parse(file, template.headers());
-        var matchingJob = matchingDraft(schoolId, dataset, version, yearId, csv.digest());
+        String normalizedRoleId = (targetRoleId == null || targetRoleId.isBlank()) ? null : targetRoleId.strip();
+        validateUploadScope(schoolId, dataset, targetClassId, targetSectionId, normalizedRoleId);
+        var csv = SchoolImportCsv.parse(file, template.headers(),
+                STUDENTS.equals(dataset) ? STUDENT_OPTIONAL_HEADERS : List.of());
+        var matchingJob = matchingDraft(schoolId, dataset, version, yearId, targetClassId, targetSectionId, normalizedRoleId, csv.digest());
         if (matchingJob != null) {
             return matchingJob;
         }
         lockSchool(schoolId);
-        matchingJob = matchingDraft(schoolId, dataset, version, yearId, csv.digest());
+        matchingJob = matchingDraft(schoolId, dataset, version, yearId, targetClassId, targetSectionId, normalizedRoleId, csv.digest());
         if (matchingJob != null) {
             return matchingJob;
         }
@@ -144,26 +159,71 @@ public class SchoolImportService {
         }
         Long id = jdbc.queryForObject("""
                 INSERT INTO data_import_jobs (school_id, category, file_name, status, template_version,
-                    academic_year_id, uploaded_by, source_digest, staged_rows, expires_at,
+                    academic_year_id, target_class_id, target_section_id, target_role_id,
+                    uploaded_by, source_digest, staged_rows, expires_at,
                     total_records, queued_role, next_attempt_at)
-                VALUES (?, ?, ?, 'VALIDATION_QUEUED', ?, ?, ?, ?, ?, CURRENT_TIMESTAMP + INTERVAL '24 hours',
+                VALUES (?, ?, ?, 'VALIDATION_QUEUED', ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP + INTERVAL '24 hours',
                     ?, ?, CURRENT_TIMESTAMP) RETURNING job_id
-                """, Long.class, schoolId, dataset, dataset + "_v" + version + ".csv", version, yearId, actor.userId(),
-                csv.digest(), encode(csv.rows()), csv.rows().size(), actor.role().name());
+                """, Long.class, schoolId, dataset, dataset + "_v" + version + ".csv", version, yearId,
+                targetClassId, targetSectionId, normalizedRoleId,
+                actor.userId(), csv.digest(), encode(csv.rows()), csv.rows().size(), actor.role().name());
         events.publishEvent(new SchoolImportWorker.JobQueued(schoolId, id));
-        return new Job(id, dataset, "VALIDATION_QUEUED", null, yearId, null);
+        return new Job(id, dataset, "VALIDATION_QUEUED", null, yearId, null, targetClassId, targetSectionId, normalizedRoleId);
     }
 
-    private Job matchingDraft(long schoolId, String dataset, int version, Long yearId, String digest) {
+    private void validateUploadScope(long schoolId, String dataset, Long classId, Long sectionId, String roleId) {
+        boolean hasClass = classId != null;
+        boolean hasSection = sectionId != null;
+        if (STUDENTS.equals(dataset)) {
+            if (hasClass != hasSection) {
+                throw new BadRequestException("Select both a class and a section for class-wise student import.");
+            }
+            if (hasClass) {
+                Integer count = jdbc.queryForObject("""
+                        SELECT count(*) FROM sections s
+                        JOIN class c ON c.id = s.class_id AND c.school_id = s.school_id
+                        WHERE s.school_id = ? AND c.id = ? AND s.id = ?
+                        """, Integer.class, schoolId, classId, sectionId);
+                if (count == null || count != 1) {
+                    throw new BadRequestException("Selected class and section do not exist together in this school.");
+                }
+            }
+        } else if (hasClass || hasSection) {
+            throw new BadRequestException("Class and section scope is only supported for student imports.");
+        }
+        if ("STAFF_PROFILES".equals(dataset)) {
+            if (roleId != null) {
+                Integer count = jdbc.queryForObject("""
+                        SELECT count(*) FROM roles
+                        WHERE id = ? AND is_active = true
+                          AND (school_id IS NULL OR school_id = ?)
+                          AND upper(archetype) IN ('STAFF', 'SCHOOL_ADMIN')
+                        """, Integer.class, roleId, schoolId);
+                if (count == null || count != 1) {
+                    throw new BadRequestException("Selected role is not active or not valid for staff imports in this school.");
+                }
+            }
+        } else if (roleId != null) {
+            throw new BadRequestException("Role scope is only supported for staff imports.");
+        }
+    }
+
+    private Job matchingDraft(long schoolId, String dataset, int version, Long yearId,
+                              Long targetClassId, Long targetSectionId, String targetRoleId, String digest) {
         return jdbc.query("""
-                SELECT job_id, category, status, academic_year_id, preview_data, work_message, false AS expired
+                SELECT job_id, category, status, academic_year_id, target_class_id, target_section_id, target_role_id,
+                    preview_data, work_message, false AS expired
                 FROM data_import_jobs
                 WHERE school_id = ? AND category = ? AND template_version = ? AND source_digest = ?
                   AND academic_year_id IS NOT DISTINCT FROM CAST(? AS bigint)
+                  AND target_class_id IS NOT DISTINCT FROM CAST(? AS bigint)
+                  AND target_section_id IS NOT DISTINCT FROM CAST(? AS bigint)
+                  AND target_role_id IS NOT DISTINCT FROM CAST(? AS varchar)
                   AND expires_at > CURRENT_TIMESTAMP
                   AND status IN ('VALIDATION_QUEUED', 'READY_TO_CONFIRM', 'COMMIT_QUEUED')
                 ORDER BY job_id DESC LIMIT 1
-                """, (rs, row) -> mapJob(rs), schoolId, dataset, version, digest, yearId)
+                """, (rs, row) -> mapJob(rs), schoolId, dataset, version, digest, yearId,
+                targetClassId, targetSectionId, targetRoleId)
                 .stream().findFirst().orElse(null);
     }
 
@@ -171,7 +231,8 @@ public class SchoolImportService {
         var job = stored.job();
         long id = job.id();
         var template = DATASETS.stream().filter(item -> item.code().equals(job.dataset())).findFirst().orElseThrow();
-        var plan = plan(schoolId, job.dataset(), job.academicYearId(), rows, stored.digest());
+        var plan = plan(schoolId, job.dataset(), job.academicYearId(), job.targetClassId(), job.targetSectionId(),
+                job.targetRoleId(), rows, stored.digest());
         var preview = plan.preview();
         String status = preview.blocked() > 0 ? "BLOCKED"
                 : preview.creates() == 0 ? "COMPLETED_NO_CHANGES" : "READY_TO_CONFIRM";
@@ -219,8 +280,8 @@ public class SchoolImportService {
         var available = DATASETS.stream().filter(item -> entitlements.hasModuleAccess(schoolId, module(item.code())))
                 .map(Dataset::code).toArray(String[]::new);
         var records = jdbc.query("""
-                SELECT job_id, category, status, academic_year_id, preview_data, work_message,
-                    expires_at <= CURRENT_TIMESTAMP AS expired
+                SELECT job_id, category, status, academic_year_id, target_class_id, target_section_id, target_role_id,
+                    preview_data, work_message, expires_at <= CURRENT_TIMESTAMP AS expired
                 FROM data_import_jobs
                 WHERE school_id = ? AND template_version IS NOT NULL AND category = ANY(?)
                   AND (CAST(? AS varchar) IS NULL OR category = ?)
@@ -288,7 +349,8 @@ public class SchoolImportService {
                 WHERE job_id = ?
                 """, actor.userId(), actor.role().name(), jobId);
         events.publishEvent(new SchoolImportWorker.JobQueued(schoolId, jobId));
-        return new Job(jobId, job.dataset(), "COMMIT_QUEUED", job.preview(), job.academicYearId(), null);
+        return new Job(jobId, job.dataset(), "COMMIT_QUEUED", job.preview(), job.academicYearId(), null,
+                job.targetClassId(), job.targetSectionId(), job.targetRoleId());
     }
 
     private void requireRevision(Job job, String revision) {
@@ -328,7 +390,8 @@ public class SchoolImportService {
             return;
         }
 
-        var plan = plan(schoolId, job.dataset(), job.academicYearId(), rows, stored.digest());
+        var plan = plan(schoolId, job.dataset(), job.academicYearId(), job.targetClassId(), job.targetSectionId(),
+                job.targetRoleId(), rows, stored.digest());
         if (!job.preview().revision().equals(plan.preview().revision())) {
             throw new ConflictException("School records changed since preview. Upload the file again.");
         }
@@ -361,7 +424,8 @@ public class SchoolImportService {
                     lease_token = NULL, lease_until = NULL, next_attempt_at = NULL
                 WHERE job_id = ?
                 """, jobId);
-        return new Job(job.id(), job.dataset(), "DISCARDED", job.preview(), job.academicYearId(), null);
+        return new Job(job.id(), job.dataset(), "DISCARDED", job.preview(), job.academicYearId(), null,
+                job.targetClassId(), job.targetSectionId(), job.targetRoleId());
     }
 
     private void lockSchool(long schoolId) {
@@ -376,15 +440,16 @@ public class SchoolImportService {
         }
     }
 
-    private Plan plan(long schoolId, String dataset, Long yearId, List<Map<String, String>> rows, String digest) {
+    private Plan plan(long schoolId, String dataset, Long yearId, Long targetClassId, Long targetSectionId,
+                      String targetRoleId, List<Map<String, String>> rows, String digest) {
         if (!STUDENTS.equals(dataset) && yearId != null) {
             throw new BadRequestException("This import uses school scope. Remove the academic year.");
         }
         return switch (dataset) {
-            case STUDENTS -> students.plan(schoolId, yearId, rows, digest);
+            case STUDENTS -> students.plan(schoolId, yearId, targetClassId, targetSectionId, rows, digest);
             case "CLASSES_AND_SECTIONS" -> masters.classes(schoolId, rows, digest);
             case "SUBJECTS" -> masters.subjects(schoolId, rows, digest);
-            case "STAFF_PROFILES" -> masters.staff(schoolId, rows, digest);
+            case "STAFF_PROFILES" -> masters.staff(schoolId, targetRoleId, rows, digest);
             case "GUARDIANS_AND_LINKS" -> guardians.plan(schoolId, rows, digest);
             default -> throw new BadRequestException("Choose a supported import dataset.");
         };
@@ -439,7 +504,8 @@ public class SchoolImportService {
 
     private Stored requireJob(long schoolId, long jobId, boolean lock) {
         String sql = """
-                SELECT job_id, category, status, academic_year_id, preview_data, work_message,
+                SELECT job_id, category, status, academic_year_id, target_class_id, target_section_id, target_role_id,
+                    preview_data, work_message,
                     staged_rows IS NOT NULL AS has_staging, %s AS staged_rows,
                     uploaded_by, confirmed_by, queued_role, source_digest, lease_token,
                     expires_at <= CURRENT_TIMESTAMP AS expired FROM data_import_jobs
@@ -460,7 +526,9 @@ public class SchoolImportService {
         String preview = rs.getString("preview_data");
         return new Job(rs.getLong("job_id"), rs.getString("category"), status,
                 preview == null ? null : decode(preview, new TypeReference<Preview>() {}),
-                rs.getObject("academic_year_id", Long.class), rs.getString("work_message"));
+                rs.getObject("academic_year_id", Long.class), rs.getString("work_message"),
+                rs.getObject("target_class_id", Long.class), rs.getObject("target_section_id", Long.class),
+                rs.getString("target_role_id"));
     }
 
     private <T> Page<T> page(List<T> records, int offset) {

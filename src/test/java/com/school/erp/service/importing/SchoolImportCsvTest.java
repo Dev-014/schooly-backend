@@ -54,6 +54,20 @@ class SchoolImportCsvTest {
         assertThrows(BadRequestException.class, () -> SchoolImportCsv.parse(invalid, HEADERS));
     }
 
+    @Test
+    void supportsOptionalLegacyHeadersWhenPresentOrOmitted() {
+        var optional = List.of("class_name", "section_name");
+        var withoutOptional = SchoolImportCsv.parse(new MockMultipartFile("file", "students.csv", "text/csv",
+                "admission_no,first_name\n0001,Asha\n".getBytes(StandardCharsets.UTF_8)), HEADERS, optional);
+        assertEquals("", withoutOptional.rows().get(0).get("class_name"));
+        assertEquals("", withoutOptional.rows().get(0).get("section_name"));
+
+        var withOptional = SchoolImportCsv.parse(new MockMultipartFile("file", "students.csv", "text/csv",
+                "admission_no,first_name,class_name,section_name\n0001,Asha,Grade 10,A\n".getBytes(StandardCharsets.UTF_8)), HEADERS, optional);
+        assertEquals("Grade 10", withOptional.rows().get(0).get("class_name"));
+        assertEquals("A", withOptional.rows().get(0).get("section_name"));
+    }
+
     private SchoolImportCsv.Parsed parse(String csv) {
         return SchoolImportCsv.parse(new MockMultipartFile("file", "students.csv", "text/csv",
                 csv.getBytes(StandardCharsets.UTF_8)), HEADERS);

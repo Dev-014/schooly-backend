@@ -161,14 +161,15 @@ class SchoolImportWorkerTest {
                 .thenReturn(true);
         when(jdbc.query(contains("SELECT status FROM schools WHERE id = ?"), any(org.springframework.jdbc.core.RowMapper.class), eq(1000L)))
                 .thenReturn(List.of("ACTIVE"));
-        when(jdbc.query(contains("FROM data_import_jobs"), any(org.springframework.jdbc.core.RowMapper.class), any(), any(), any(), any(), any()))
+        when(jdbc.query(contains("FROM data_import_jobs"), any(org.springframework.jdbc.core.RowMapper.class),
+                any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(List.of());
         when(jdbc.queryForObject(contains("FOR UPDATE NOWAIT"), eq(String.class), eq(1000L)))
                 .thenReturn("ACTIVE");
         when(jdbc.queryForObject(contains("SELECT count(*) FROM data_import_jobs"), eq(Integer.class), eq(1000L)))
                 .thenReturn(0);
         when(jdbc.queryForObject(contains("INSERT INTO data_import_jobs"), eq(Long.class),
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(777L);
 
         String csv = "class_name,grade,section_name,room_number,capacity\nGrade 7,7,A,,40\n";
