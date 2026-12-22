@@ -1,0 +1,104 @@
+---
+- name: Deploy Schooly Backend, Frontend, and Caddy Reverse Proxy
+  hosts: schooly_vps
+  become: true
+
+  tasks:
+    - name: Validate required production secrets are set
+      ansible.builtin.assert:
+        that:
+          - db_password is defined
+          - "'CHANGE_ME' not in db_password"
+          - jwt_secret is defined
+          - "'CHANGE_ME' not in jwt_secret"
+          - jwt_secret | length >= 32
+        fail_msg: >-
+          Please configure real db_password and jwt_secret (>= 32 chars) in
+          deploy/ansible/group_vars/all.yml before deploying.
+
+    - name: Ensure application directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0755"
+      loop:
+        - "{{ app_root }}"
+        - "{{ app_root }}/config"
+
+    - name: Clone or update schooly-backend repository
+      ansible.builtin.git:
+        repo: "{{ repo_url_backend }}"
+        dest: "{{ app_root }}/schooly-backend"
+        version: "{{ branch_backend }}"
+        force: true
+
+    - name: Clone or update schooly-web repository
+      ansible.builtin.git:
+        repo: "{{ repo_url_web }}"
+        dest: "{{ app_root }}/schooly-web"
+        version: "{{ branch_web }}"
+        force: true
+
+    - name: Render backend production environment file
+      ansible.builtin.template:
+        src: ../templates/backend.env.j2
+        dest: "{{ app_root }}/config/backend.env"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0600"
+
+    - name: Render Caddyfile
+      ansible.builtin.template:
+        src: ../templates/Caddyfile.j2
+        dest: "{{ app_root }}/config/Caddyfile"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0644"
+
+    - name: Render production docker-compose.yml
+      ansible.builtin.template:
+        src: ../templates/docker-compose.prod.yml.j2
+        dest: "{{ app_root }}/docker-compose.yml"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0644"
+
+    - name: Verify external PostgreSQL connectivity before starting containers
+      ansible.builtin.shell: |
+        set -euo pipefail
+        PG_CONN="{{ db_url | regex_replace('^jdbc:', '') }}"
+        PGPASSWORD="{{ db_password }}" psql "$PG_CONN" -U "{{ db_username }}" -c "SELECT 1;" >/dev/null
+      args:
+        executable: /bin/bash
+      changed_when: false
+      no_log: true
+
+    - name: Build and start Schooly stack with Docker Compose
+      ansible.builtin.command:
+        cmd: docker compose -f {{ app_root }}/docker-compose.yml up -d --build --remove-orphans
+      register: compose_up
+
+    - name: Wait for backend container to report healthy
+      ansible.builtin.command:
+        cmd: docker inspect --format='{{ "{{" }}.State.Health.Status{{ "}}" }}' schooly-backend
+      register: backend_health
+      until: backend_health.stdout.strip() == "healthy"
+      retries: 20
+      delay: 10
+      changed_when: false
+
+    - name: Verify Caddy reverse proxy serves frontend and backend /health
+      ansible.builtin.uri:
+        url: "{{ 'http://127.0.0.1/health' if app_domain == ':80' else 'https://' + app_domain + '/health' }}"
+        validate_certs: false
+        status_code: 200
+      register: health_check
+      retries: 6
+      delay: 5
+      until: health_check.status == 200
+
+    - name: Prune dangling Docker images to save disk space
+      ansible.builtin.command: docker image prune -f
+      changed_when: false

@@ -1,0 +1,61 @@
+# Copy this file to group_vars/all.yml (or encrypt it with ansible-vault).
+# Do NOT commit group_vars/all.yml with real secrets into Git.
+
+# --- VPS & Paths ---
+deploy_user: root
+app_root: /opt/schooly
+
+# --- Domain & TLS (Caddy) ---
+# Use your domain (e.g., "app.schooly.in") for automatic HTTPS via Let's Encrypt.
+# For initial IP-only testing before DNS is pointed, set app_domain: ":80"
+app_domain: "app.yourdomain.com"
+caddy_tls_email: "admin@yourdomain.com"
+
+# --- Git Repositories ---
+# For private repos, either configure an SSH deploy key on the VPS or use a PAT in the HTTPS URL.
+repo_url_backend: "https://github.com/YOUR_ORG/schooly-backend.git"
+repo_url_web: "https://github.com/YOUR_ORG/schooly-web.git"
+branch_backend: "main"
+branch_web: "main"
+
+# --- Frontend Build Args ---
+# Keep empty ("") when using Caddy single-domain reverse proxy (same-origin requests).
+vite_api_base_url: ""
+
+# --- CORS ---
+# Include your https:// domain (and http://localhost:5173 if needed for staging)
+cors_allowed_origins: "https://app.yourdomain.com"
+
+# --- External Managed PostgreSQL (Neon Tech) ---
+db_url: "jdbc:postgresql://YOUR_NEON_HOST/neondb?sslmode=require&channelBinding=require&connectTimeout=15&socketTimeout=30&tcpKeepAlive=true&prepareThreshold=5&preparedStatementCacheQueries=64&preparedStatementCacheSizeMiB=1"
+db_username: "neondb_owner"
+db_password: "CHANGE_ME_NEON_PASSWORD"
+hibernate_ddl_auto: "validate"
+hikari_max_pool_size: 10
+hikari_min_idle: 2
+
+# Optional JVM override for larger VPS (leave empty to use Dockerfile 512MB-safe defaults)
+java_tool_options: ""
+
+# --- Security & JWT ---
+# Generate with: openssl rand -base64 48
+jwt_secret: "CHANGE_ME_AT_LEAST_32_CHARACTERS_RANDOM_SECRET"
+jwt_access_expiration_ms: 86400000
+jwt_refresh_expiration_ms: 604800000
+
+# --- File Storage (local or s3) ---
+storage_provider: "local"
+aws_region: "ap-south-1"
+aws_s3_bucket: ""
+aws_access_key_id: ""
+aws_secret_access_key: ""
+
+# --- Razorpay ---
+razorpay_enabled: "false"
+razorpay_sandbox_mode: "true"
+razorpay_key_id: ""
+razorpay_key_secret: ""
+razorpay_webhook_secret: ""
+razorpay_merchant_name: "Schooly Platform"
+byog_encryption_key: ""
+byog_mode: "LIVE"

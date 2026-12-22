@@ -1,0 +1,33 @@
+{% if caddy_tls_email | default('') | length > 0 %}
+{
+	email {{ caddy_tls_email }}
+}
+{% endif %}
+
+{{ app_domain }} {
+	encode gzip zstd
+
+	# Proxy backend API, auth, onboarding, parent portal, and health routes
+	@backend_paths {
+		path /api/* /auth/* /onboarding/* /parent/* /health
+	}
+
+	handle @backend_paths {
+		reverse_proxy backend:8080 {
+			# Support SSE / real-time notification streams without buffering
+			flush_interval -1
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# Everything else goes to the React SPA (Nginx)
+	handle {
+		reverse_proxy frontend:80
+	}
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+}

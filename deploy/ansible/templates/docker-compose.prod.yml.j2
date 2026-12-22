@@ -1,0 +1,62 @@
+services:
+  backend:
+    build:
+      context: {{ app_root }}/schooly-backend
+      dockerfile: Dockerfile
+    container_name: schooly-backend
+    restart: unless-stopped
+    env_file:
+      - {{ app_root }}/config/backend.env
+    volumes:
+      - backend_uploads:/app/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    networks:
+      - schooly_net
+
+  frontend:
+    build:
+      context: {{ app_root }}/schooly-web
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: "{{ vite_api_base_url | default('') }}"
+        VITE_USE_MOCK_API: "false"
+        VITE_APP_ENV: "production"
+    container_name: schooly-web
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - schooly_net
+
+  caddy:
+    image: caddy:2.9-alpine
+    container_name: schooly-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - {{ app_root }}/config/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - schooly_net
+
+volumes:
+  caddy_data:
+  caddy_config:
+  backend_uploads:
+
+networks:
+  schooly_net:
+    driver: bridge
