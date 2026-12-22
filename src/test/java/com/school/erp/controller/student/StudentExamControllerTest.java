@@ -82,6 +82,9 @@ class StudentExamControllerTest {
     @MockitoBean
     private com.school.erp.repository.exam.ExamScheduleRepository examScheduleRepository;
 
+    @MockitoBean
+    private com.school.erp.repository.exam.ExamAttendanceRepository examAttendanceRepository;
+
     private School mockSchool;
     private Student mockStudent;
 
@@ -96,6 +99,10 @@ class StudentExamControllerTest {
         mockStudent.setSchool(mockSchool);
         mockStudent.setFirstName("Rahul");
         mockStudent.setLastName("Sharma");
+
+        com.school.erp.entity.academic.SchoolClass mockClass = new com.school.erp.entity.academic.SchoolClass();
+        mockClass.setId(10L);
+        mockStudent.setSchoolClass(mockClass);
     }
 
     @AfterEach
@@ -206,7 +213,7 @@ class StudentExamControllerTest {
                 .andExpect(jsonPath("$.data.status").value("PENDING"))
                 .andExpect(jsonPath("$.data.cardNumber").doesNotExist())
                 .andExpect(jsonPath("$.data.schedule").isEmpty())
-                .andExpect(jsonPath("$.message").value("Admit card is not generated yet for this examination"));
+                .andExpect(jsonPath("$.message").value("Admit card will be automatically available once fees due before the exam date are paid"));
     }
 
     @Test
@@ -215,6 +222,7 @@ class StudentExamControllerTest {
         AuthContextHolder.set(studentUser);
         when(authContextService.requireCurrentUser()).thenReturn(studentUser);
         when(studentRepository.findByUserId(50L)).thenReturn(List.of(mockStudent));
+        when(examAdmitCardService.isStudentFeesPaidForExam(1L, 101L, 4L)).thenReturn(true);
         when(examAdmitCardService.getPreview(1L, 4L, 101L)).thenReturn(previewWithStatus("GENERATED"));
 
         mockMvc.perform(get("/api/v1/student/exams/admit-card").param("examSetupId", "4"))
@@ -234,6 +242,7 @@ class StudentExamControllerTest {
         sp.setId(new StudentParentId(200L, 101L));
         sp.setStudent(mockStudent);
         when(studentParentRepository.findByIdParentUserId(200L)).thenReturn(List.of(sp));
+        when(examAdmitCardService.isStudentFeesPaidForExam(1L, 101L, 4L)).thenReturn(true);
         when(examAdmitCardService.getPreview(1L, 4L, 101L)).thenReturn(previewWithStatus("RELEASED"));
 
         mockMvc.perform(get("/api/v1/student/exams/admit-card").param("examSetupId", "4").param("studentId", "101"))
@@ -265,10 +274,12 @@ class StudentExamControllerTest {
         setup.setStatus("ACTIVE");
         setup.setOrderNo(1);
 
+        com.school.erp.entity.exam.ExamApplicability app = new com.school.erp.entity.exam.ExamApplicability();
+        app.setSchoolClass(mockStudent.getSchoolClass());
+
         when(examTermRepository.findBySchoolIdOrderByStartDateDesc(1L)).thenReturn(List.of(term));
         when(examSetupRepository.findBySchoolIdAndTermIdOrderByOrderNoAsc(1L, 10L)).thenReturn(List.of(setup));
-        when(examApplicabilityRepository.countBySchoolIdAndExamSetupId(1L, 100L)).thenReturn(0);
-        when(examSetupRepository.countSchedulesByExamSetupId(100L)).thenReturn(0L);
+        when(examApplicabilityRepository.findBySchoolIdAndExamSetupId(1L, 100L)).thenReturn(List.of(app));
 
         mockMvc.perform(get("/api/v1/student/exams/eligible-exams"))
                 .andExpect(status().isOk())
@@ -304,10 +315,12 @@ class StudentExamControllerTest {
         setup.setStatus("ACTIVE");
         setup.setOrderNo(1);
 
+        com.school.erp.entity.exam.ExamApplicability app = new com.school.erp.entity.exam.ExamApplicability();
+        app.setSchoolClass(mockStudent.getSchoolClass());
+
         when(examTermRepository.findBySchoolIdOrderByStartDateDesc(1L)).thenReturn(List.of(term));
         when(examSetupRepository.findBySchoolIdAndTermIdOrderByOrderNoAsc(1L, 10L)).thenReturn(List.of(setup));
-        when(examApplicabilityRepository.countBySchoolIdAndExamSetupId(1L, 100L)).thenReturn(0);
-        when(examSetupRepository.countSchedulesByExamSetupId(100L)).thenReturn(0L);
+        when(examApplicabilityRepository.findBySchoolIdAndExamSetupId(1L, 100L)).thenReturn(List.of(app));
 
         mockMvc.perform(get("/api/v1/student/exams/eligible-exams").param("studentId", "101"))
                 .andExpect(status().isOk())
