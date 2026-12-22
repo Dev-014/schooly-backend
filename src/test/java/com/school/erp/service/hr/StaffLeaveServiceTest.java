@@ -288,4 +288,38 @@ class StaffLeaveServiceTest {
         assertEquals("Approved chill and take care", result.getReply());
         assertEquals(11L, leave.getApprovedBy()); // Set to admin user ID without error
     }
+
+    @Test
+    void testApplyLeave_TeacherAlwaysUsesOwnStaffRecord_EvenIfRequestStaffIdMatchesManager() {
+        // Logged-in teacher has userId = 20L, staff.id = 2L.
+        // Client mistakenly sends staffId = 20L which happens to be the manager's staff.id.
+        AuthContextHolder.set(new AuthenticatedUser(20L, 1000L, UserRole.TEACHER));
+
+        Staff manager = new Staff();
+        manager.setId(20L);
+        manager.setSchool(school);
+        manager.setFirstName("Principal");
+        manager.setLastName("Manager");
+
+        StaffLeaveRequest request = new StaffLeaveRequest();
+        request.setStaffId(20L); // collides with manager.id!
+        request.setLeaveTypeId(1L);
+        request.setStartDate(LocalDate.of(2026, 12, 23));
+        request.setEndDate(LocalDate.of(2026, 12, 23));
+        request.setReason("Personal work");
+
+        when(staffRepository.findBySchoolIdAndUserId(1000L, 20L)).thenReturn(Optional.of(staff));
+        when(leaveTypeRepository.findById(1L)).thenReturn(Optional.of(leaveType));
+        when(staffLeaveRepository.save(any(StaffLeave.class))).thenAnswer(invocation -> {
+            StaffLeave sl = invocation.getArgument(0);
+            sl.setId(201L);
+            return sl;
+        });
+
+        StaffLeaveDTO result = leaveService.applyLeave(1000L, request);
+
+        assertEquals(2L, result.getStaffId());
+        assertEquals("John Doe", result.getStaffName());
+        verify(staffRepository, never()).findByIdAndSchoolId(20L, 1000L);
+    }
 }

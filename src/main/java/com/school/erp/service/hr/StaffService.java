@@ -279,6 +279,14 @@ public class StaffService {
             }
         }
 
+        if (normalizedEmail != null && !normalizedEmail.isBlank()) {
+            boolean duplicateEmail = staffRepository.findBySchoolId(effectiveSchoolId).stream()
+                    .anyMatch(s -> s.getEmail() != null && s.getEmail().trim().equalsIgnoreCase(normalizedEmail));
+            if (duplicateEmail) {
+                throw new ConflictException("A staff member with email '" + normalizedEmail + "' already exists in this school.");
+            }
+        }
+
         final Long finalResolvedUserId = userIdToUse;
         User user = userRepository.findById(finalResolvedUserId).orElseThrow(() -> new IllegalStateException("User not found"));
 
@@ -367,6 +375,19 @@ public class StaffService {
         authContextService.validateSameSchool(schoolId, request.schoolId());
         Long effectiveSchoolId = authContextService.resolveSchoolId(schoolId != null ? schoolId : request.schoolId());
         Staff staff = findStaff(id, effectiveSchoolId);
+        if (request.email() != null && !request.email().isBlank()) {
+            String trimmedEmail = request.email().trim();
+            boolean emailChanged = staff.getEmail() == null || !staff.getEmail().trim().equalsIgnoreCase(trimmedEmail);
+            if (emailChanged) {
+                boolean duplicateEmail = staffRepository.findBySchoolId(effectiveSchoolId).stream()
+                        .anyMatch(s -> !s.getId().equals(staff.getId())
+                                && s.getEmail() != null
+                                && s.getEmail().trim().equalsIgnoreCase(trimmedEmail));
+                if (duplicateEmail) {
+                    throw new ConflictException("A staff member with email '" + trimmedEmail + "' already exists in this school.");
+                }
+            }
+        }
         School school = getSchool(effectiveSchoolId);
         mapRequestToEntity(staff, request, school);
         

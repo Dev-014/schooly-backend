@@ -48,6 +48,12 @@ public class ExamSetup {
     @Column(name = "weightage_percent", precision = 5, scale = 2)
     private BigDecimal weightagePercent = BigDecimal.ZERO;
 
+    @Column(name = "default_max_marks", precision = 6, scale = 2)
+    private BigDecimal defaultMaxMarks = new BigDecimal("100.00");
+
+    @Column(name = "default_passing_marks", precision = 6, scale = 2)
+    private BigDecimal defaultPassingMarks = new BigDecimal("35.00");
+
     @Column(name = "evaluation_type", length = 50)
     private String evaluationType = "STANDARD";
 

@@ -19,6 +19,8 @@ public class ExamSetupResponse {
     private Integer bestOfCount;
     private Boolean weightageActive;
     private BigDecimal weightagePercent;
+    private BigDecimal defaultMaxMarks;
+    private BigDecimal defaultPassingMarks;
     private String evaluationType;
     private String internalNote;
     private String status;

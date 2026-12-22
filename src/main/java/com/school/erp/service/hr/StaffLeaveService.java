@@ -94,18 +94,37 @@ public class StaffLeaveService {
 
     @Transactional
     public StaffLeaveDTO applyLeave(Long schoolId, StaffLeaveRequest request) {
+        var authCtx = AuthContextHolder.get();
+        boolean isSelfServiceRole = authCtx != null
+                && authCtx.userId() != null
+                && authCtx.role() != null
+                && (authCtx.role() == com.school.erp.entity.auth.UserRole.TEACHER
+                || authCtx.role() == com.school.erp.entity.auth.UserRole.STAFF);
+
         Long targetStaffId = request.getStaffId();
-        Staff staff = (targetStaffId != null ? staffRepository.findByIdAndSchoolId(targetStaffId, schoolId) : java.util.Optional.<Staff>empty())
-                .or(() -> targetStaffId != null ? staffRepository.findBySchoolIdAndUserId(schoolId, targetStaffId) : java.util.Optional.empty())
-                .or(() -> targetStaffId != null ? staffRepository.findByUserId(targetStaffId).filter(s -> s.getSchool() != null && s.getSchool().getId().equals(schoolId)) : java.util.Optional.empty())
-                .or(() -> {
-                    if (AuthContextHolder.get() != null && AuthContextHolder.get().userId() != null) {
-                        return staffRepository.findBySchoolIdAndUserId(schoolId, AuthContextHolder.get().userId())
-                                .or(() -> staffRepository.findByUserId(AuthContextHolder.get().userId()));
-                    }
-                    return java.util.Optional.empty();
-                })
-                .orElseThrow(() -> new RuntimeException("Staff not found"));
+        Staff staff;
+        if (isSelfServiceRole) {
+            // Self-service teachers/staff must always apply leave under their own staff record
+            // so a client-supplied userId can never collide with another staff member's staff.id.
+            Long uid = authCtx.userId();
+            staff = staffRepository.findBySchoolIdAndUserId(schoolId, uid)
+                    .or(() -> staffRepository.findByUserId(uid)
+                            .filter(s -> s.getSchool() != null && s.getSchool().getId().equals(schoolId)))
+                    .orElseThrow(() -> new RuntimeException("Staff profile not found for the logged-in user."));
+        } else {
+            staff = (targetStaffId != null ? staffRepository.findByIdAndSchoolId(targetStaffId, schoolId) : java.util.Optional.<Staff>empty())
+                    .or(() -> targetStaffId != null ? staffRepository.findBySchoolIdAndUserId(schoolId, targetStaffId) : java.util.Optional.empty())
+                    .or(() -> targetStaffId != null ? staffRepository.findByUserId(targetStaffId).filter(s -> s.getSchool() != null && s.getSchool().getId().equals(schoolId)) : java.util.Optional.empty())
+                    .or(() -> {
+                        if (authCtx != null && authCtx.userId() != null) {
+                            return staffRepository.findBySchoolIdAndUserId(schoolId, authCtx.userId())
+                                    .or(() -> staffRepository.findByUserId(authCtx.userId())
+                                            .filter(s -> s.getSchool() != null && s.getSchool().getId().equals(schoolId)));
+                        }
+                        return java.util.Optional.empty();
+                    })
+                    .orElseThrow(() -> new RuntimeException("Staff not found"));
+        }
 
         SchoolLeaveType leaveType = leaveTypeRepository.findById(request.getLeaveTypeId())
                 .orElseThrow(() -> new RuntimeException("Leave type not found"));
@@ -447,11 +466,13 @@ public class StaffLeaveService {
 
         List<StaffLeave> leaves = staffLeaveRepository.findBySchoolId(schoolId);
         if (AuthContextHolder.get() != null
-                && AuthContextHolder.get().role() == com.school.erp.entity.auth.UserRole.TEACHER
+                && (AuthContextHolder.get().role() == com.school.erp.entity.auth.UserRole.TEACHER
+                || AuthContextHolder.get().role() == com.school.erp.entity.auth.UserRole.STAFF)
                 && AuthContextHolder.get().userId() != null) {
             Long uid = AuthContextHolder.get().userId();
             Long myStaffId = staffRepository.findBySchoolIdAndUserId(schoolId, uid)
-                    .or(() -> staffRepository.findByUserId(uid))
+                    .or(() -> staffRepository.findByUserId(uid)
+                            .filter(s -> s.getSchool() != null && s.getSchool().getId().equals(schoolId)))
                     .map(Staff::getId)
                     .orElse(null);
             leaves = myStaffId == null

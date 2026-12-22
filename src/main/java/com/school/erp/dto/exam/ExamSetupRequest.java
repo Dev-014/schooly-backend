@@ -25,6 +25,10 @@ public class ExamSetupRequest {
 
     private BigDecimal weightagePercent = BigDecimal.ZERO;
 
+    private BigDecimal defaultMaxMarks;
+
+    private BigDecimal defaultPassingMarks;
+
     private String evaluationType = "STANDARD";
 
     private String internalNote;

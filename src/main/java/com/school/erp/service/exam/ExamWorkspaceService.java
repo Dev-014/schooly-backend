@@ -254,8 +254,8 @@ public class ExamWorkspaceService {
             config.setSchool(setup.getSchool());
             config.setExamSetup(setup);
             config.setSubject(subject);
-            config.setMaxMarks(new BigDecimal("100.00"));
-            config.setPassingMarks(new BigDecimal("35.00"));
+            config.setMaxMarks(setup.getDefaultMaxMarks() != null ? setup.getDefaultMaxMarks() : new BigDecimal("100.00"));
+            config.setPassingMarks(setup.getDefaultPassingMarks() != null ? setup.getDefaultPassingMarks() : new BigDecimal("35.00"));
             examSubjectConfigRepository.save(config);
         }
     }
@@ -449,8 +449,8 @@ public class ExamWorkspaceService {
                     config.setSchool(setup.getSchool());
                     config.setExamSetup(setup);
                     config.setSubject(subject);
-                    config.setMaxMarks(new BigDecimal("100.00"));
-                    config.setPassingMarks(new BigDecimal("35.00"));
+                    config.setMaxMarks(setup.getDefaultMaxMarks() != null ? setup.getDefaultMaxMarks() : new BigDecimal("100.00"));
+                    config.setPassingMarks(setup.getDefaultPassingMarks() != null ? setup.getDefaultPassingMarks() : new BigDecimal("35.00"));
                     ExamSubjectConfig savedConfig = examSubjectConfigRepository.save(config);
                     existingConfigs.add(savedConfig);
                 }
