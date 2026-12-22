@@ -69,7 +69,25 @@ public class FeePaymentServiceImpl implements FeePaymentService {
     private NotificationService notificationService;
 
     @Autowired(required = false)
+    private com.school.erp.service.exam.ExamAdmitCardService examAdmitCardService;
+
+    @Autowired(required = false)
     private com.school.erp.repository.student.StudentParentRepository studentParentRepository;
+
+    private void tryAutoGenerateAdmitCards(Long schoolId, Long studentId) {
+        if (examAdmitCardService == null || schoolId == null || studentId == null) {
+            return;
+        }
+        try {
+            int created = examAdmitCardService.autoGenerateForStudentIfFeesPaid(schoolId, studentId);
+            if (created > 0) {
+                log.info("Auto-generated {} admit card(s) for student id={} in school id={} after fee settlement",
+                        created, studentId, schoolId);
+            }
+        } catch (Exception ex) {
+            log.warn("Auto admit card generation skipped for student id={}: {}", studentId, ex.getMessage());
+        }
+    }
 
     public FeePaymentServiceImpl(
             PaymentRepository paymentRepository,
@@ -146,6 +164,7 @@ public class FeePaymentServiceImpl implements FeePaymentService {
 
         List<PaymentResponse.PaymentAllocationResponse> allocations = allocatePaymentToDues(payment, request.getFeeDueIds());
 
+        tryAutoGenerateAdmitCards(school.getId(), student.getId());
         sendPaymentSuccessNotifications(school, student, payment);
 
         return mapToPaymentResponse(payment, student, allocations);
@@ -292,6 +311,7 @@ public class FeePaymentServiceImpl implements FeePaymentService {
         payment.setTransactionId(paymentId);
         paymentRepository.save(payment);
         allocatePaymentToDues(payment, dueIds);
+        tryAutoGenerateAdmitCards(payment.getSchool().getId(), payment.getStudent().getId());
         sendPaymentSuccessNotifications(payment.getSchool(), payment.getStudent(), payment);
         logGatewayEvent("STUDENT_FEE", payment.getId(), payment.getSchool(), "PAYMENT_SETTLED",
                 payment.getGatewayOrderId(), paymentId, payment.getAmount(), "SUCCESS", null);
@@ -343,6 +363,7 @@ public class FeePaymentServiceImpl implements FeePaymentService {
             payment = paymentRepository.save(payment);
 
             List<PaymentResponse.PaymentAllocationResponse> allocations = allocatePaymentToDues(payment, request.feeDueIds());
+            tryAutoGenerateAdmitCards(school.getId(), student.getId());
             sendPaymentSuccessNotifications(school, student, payment);
             return mapToPaymentResponse(payment, student, allocations);
         } else {
@@ -426,6 +447,7 @@ public class FeePaymentServiceImpl implements FeePaymentService {
                     .toList();
 
             List<PaymentResponse.PaymentAllocationResponse> allocations = allocatePaymentToDues(payment, eligibleDueIds);
+            tryAutoGenerateAdmitCards(payment.getSchool().getId(), payment.getStudent().getId());
             sendPaymentSuccessNotifications(payment.getSchool(), payment.getStudent(), payment);
 
             return mapToPaymentResponse(payment, payment.getStudent(), allocations);

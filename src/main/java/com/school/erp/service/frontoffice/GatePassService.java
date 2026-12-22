@@ -160,18 +160,7 @@ public class GatePassService {
                         metadata
                 );
             }
-            notificationService.notifySchoolAdmins(
-                    schoolId,
-                    NotificationType.GATE_PASS_ISSUED,
-                    NotificationPriority.LOW,
-                    title,
-                    message,
-                    "/front-office/gate-passes",
-                    "View Gate Pass",
-                    "GATE_PASS",
-                    String.valueOf(saved.getId()),
-                    metadata
-            );
+            // Per product requirement (New Bugs R229): do not flood admins with gate pass alerts.
         }
 
         return mapToResponse(saved);

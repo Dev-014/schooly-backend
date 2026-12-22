@@ -469,6 +469,9 @@ public class AcademicService {
                 if (te.getSchoolClass() == null || te.getSubject() == null) {
                     continue;
                 }
+                if (te.getStatus() != null && !"ACTIVE".equalsIgnoreCase(te.getStatus())) {
+                    continue;
+                }
                 Long classId = te.getSchoolClass().getId();
                 Long sectionId = te.getSection() != null ? te.getSection().getId() : null;
                 Long subjectId = te.getSubject().getId();

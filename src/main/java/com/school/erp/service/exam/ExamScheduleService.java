@@ -167,7 +167,7 @@ public class ExamScheduleService {
                     secId,
                     true,
                     true,
-                    true,
+                    false,
                     NotificationType.EXAM_SCHEDULE_PUBLISHED,
                     NotificationPriority.MEDIUM,
                     "Exam Scheduled",

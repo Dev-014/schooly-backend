@@ -61,6 +61,12 @@ public class FeeDue {
     @Column(name = "due_date", nullable = false)
     private LocalDate dueDate;
 
+    @Column(name = "due_reminder_for_date")
+    private LocalDate dueReminderForDate;
+
+    @Column(name = "overdue_alert_for_date")
+    private LocalDate overdueAlertForDate;
+
     @Column(nullable = false)
     private String status = "UNPAID";
 

@@ -51,7 +51,8 @@ public class FileController {
             "homework.homework_list.edit",
             "homework.classwork.edit",
             "leave_management.student_leaves.edit",
-            "leave_management.staff_leaves.edit"
+            "leave_management.staff_leaves.edit",
+            "staff_hr.apply_leave.view"
     })
     @Operation(summary = "Initiate file upload and obtain short-lived presigned S3 upload URL")
     public ResponseEntity<ApiResponse<FileUploadInitResponse>> initiateUpload(
@@ -158,7 +159,8 @@ public class FileController {
             "homework.homework_list.edit",
             "homework.classwork.edit",
             "leave_management.student_leaves.edit",
-            "leave_management.staff_leaves.edit"
+            "leave_management.staff_leaves.edit",
+            "staff_hr.apply_leave.view"
     })
     @Operation(summary = "Complete upload, verify S3 object, validate signatures, scan malware, and activate file")
     public ResponseEntity<ApiResponse<FileResponseDto>> completeUpload(

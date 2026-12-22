@@ -399,43 +399,8 @@ public class HomeworkService {
         HomeworkSubmission saved = submissionRepository.save(submission);
         log.info("Student id={} submitted assignment id={}", studentId, assignmentId);
 
-        if (notificationService != null) {
-            String studentName = formatStudentName(student);
-            String subjectName = assignment.getSubject() != null ? assignment.getSubject().getName() : "Assignment";
-            Map<String, Object> meta = new HashMap<>();
-            meta.put("assignmentId", assignment.getId());
-            meta.put("studentId", student.getId());
-            meta.put("subject", subjectName);
-            meta.put("status", saved.getStatus().name());
-
-            if (assignment.getTeacher() != null) {
-                notificationService.notifyStaffMember(
-                        schoolId,
-                        assignment.getTeacher(),
-                        NotificationType.HOMEWORK_SUBMITTED,
-                        NotificationPriority.NORMAL,
-                        "Homework Submitted: " + assignment.getTitle(),
-                        studentName + " submitted homework for " + subjectName + ".",
-                        "/admin/homework/submissions",
-                        "HOMEWORK_SUBMISSION",
-                        saved.getId(),
-                        meta
-                );
-            } else {
-                notificationService.notifyClassTeachersOfStudent(
-                        schoolId,
-                        student,
-                        NotificationType.HOMEWORK_SUBMITTED,
-                        NotificationPriority.NORMAL,
-                        "Homework Submitted: " + assignment.getTitle(),
-                        studentName + " submitted homework for " + subjectName + ".",
-                        "/admin/homework/submissions",
-                        "HOMEWORK_SUBMISSION",
-                        saved.getId(),
-                        meta
-                );
-            }
-        }
+        // Per product requirement (New Bugs R227): do not flood teachers with per-student
+        // homework submission notifications. Teachers review submissions directly in the roster.
 
         return toSubmissionResponse(saved);
     }

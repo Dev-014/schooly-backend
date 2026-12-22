@@ -357,6 +357,9 @@ public class AttendanceService {
             return;
         }
         String status = saved.getStatus().trim().toUpperCase();
+        if (!"ABSENT".equals(status) && !"LATE".equals(status)) {
+            return;
+        }
         String studentName = formatStudentName(student);
         Map<String, Object> meta = new HashMap<>();
         meta.put("status", status);
@@ -373,21 +376,6 @@ public class AttendanceService {
                     studentName + " marked absent on " + saved.getAttendanceDate() + ".",
                     "Attendance",
                     studentName + " marked absent on " + saved.getAttendanceDate() + ".",
-                    "/attendance",
-                    "ATTENDANCE",
-                    saved.getId(),
-                    meta
-            );
-        } else if ("PRESENT".equals(status)) {
-            notificationService.notifyStudentAndParents(
-                    schoolId,
-                    student,
-                    NotificationType.ATTENDANCE_PRESENT,
-                    NotificationPriority.NORMAL,
-                    "Attendance",
-                    studentName + " marked present on " + saved.getAttendanceDate() + ".",
-                    "Attendance",
-                    studentName + " marked present on " + saved.getAttendanceDate() + ".",
                     "/attendance",
                     "ATTENDANCE",
                     saved.getId(),

@@ -87,9 +87,10 @@ public class NotificationController {
 
     @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @Operation(summary = "Subscribe to real-time notification events via SSE")
-    public SseEmitter streamNotifications() {
+    public SseEmitter streamNotifications(@RequestParam(required = false) Long schoolId) {
         AuthenticatedUser user = authContextService.requireCurrentUser();
-        return notificationSseService.subscribe(user.userId());
+        return notificationSseService.subscribe(user.userId(), authContextService.resolveSchoolId(schoolId),
+                user.role() == null ? null : user.role().name());
     }
 
     @GetMapping("/unread-count")
@@ -206,9 +207,7 @@ public class NotificationController {
     ) {
         AuthenticatedUser user = authContextService.requireCurrentUser();
         Long resolvedSchoolId = authContextService.resolveSchoolId(schoolId);
-        String resolvedRole = (request.targetRole() != null && !request.targetRole().isBlank())
-                ? request.targetRole()
-                : (user.role() != null ? user.role().name() : "GENERAL");
+        String resolvedRole = user.role() == null ? null : user.role().name();
 
         NotificationDeviceToken saved = fcmPushService.registerDeviceToken(
                 resolvedSchoolId,

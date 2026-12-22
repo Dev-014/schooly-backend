@@ -100,6 +100,9 @@ public interface NotificationService {
             Map<String, Object> metadata
     );
 
+    void notifyScheduledFee(Long schoolId, Student student, NotificationType type, String title,
+            String message, Long feeDueId);
+
     void notifyStudentAndParents(
             Long schoolId,
             Student student,

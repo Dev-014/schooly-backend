@@ -9,6 +9,8 @@ import com.school.erp.dto.hr.StaffAttendanceStatsDTO;
 import com.school.erp.dto.hr.StaffMonthlyAttendanceBreakdownDTO;
 import com.school.erp.entity.auth.User;
 import com.school.erp.entity.hr.Staff;
+import com.school.erp.entity.notification.NotificationPriority;
+import com.school.erp.entity.notification.NotificationType;
 import com.school.erp.entity.hr.StaffAttendance;
 import com.school.erp.entity.hr.StaffAttendanceAuditLog;
 import com.school.erp.entity.hr.StaffLeave;
@@ -20,6 +22,8 @@ import com.school.erp.repository.hr.StaffRepository;
 import com.school.erp.repository.hr.StaffAttendanceRepository;
 import com.school.erp.repository.superadmin.SchoolRepository;
 import com.school.erp.security.AuthContextHolder;
+import com.school.erp.service.notification.NotificationService;
+import com.school.erp.service.notification.NotificationDelivery;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,6 +47,7 @@ public class StaffAttendanceService {
     private final StaffAttendanceAuditLogRepository auditLogRepository;
     private final SchoolRepository schoolRepository;
     private final UserRepository userRepository;
+    private final NotificationService notificationService;
 
     private void enforceManualAttendanceAuthorized() {
         var ctx = AuthContextHolder.get();
@@ -64,6 +69,8 @@ public class StaffAttendanceService {
         boolean isCorrection = attendance.getId() != null;
         String prevStatus = attendance.getStatus();
         String prevNotes = attendance.getNotes();
+        LocalTime previousIn = attendance.getCheckInTime();
+        LocalTime previousOut = attendance.getCheckOutTime();
 
         attendance.setSchool(staff.getSchool());
         attendance.setStaff(staff);
@@ -109,6 +116,12 @@ public class StaffAttendanceService {
             auditLogRepository.save(log);
         }
 
+        if (!isCorrection || !Objects.equals(prevStatus, saved.getStatus())
+                || !Objects.equals(previousIn, saved.getCheckInTime())
+                || !Objects.equals(previousOut, saved.getCheckOutTime())
+                || !Objects.equals(prevNotes, saved.getNotes())) {
+            notifyAttendance(schoolId, staff, saved);
+        }
         return mapToDTO(saved, staff);
     }
 
@@ -357,6 +370,18 @@ public class StaffAttendanceService {
     }
 
     @Transactional(readOnly = true)
+    public StaffMonthlyAttendanceBreakdownDTO getMyMonthlyAttendance(Long schoolId, Integer year, Integer month) {
+        var ctx = AuthContextHolder.get();
+        if (ctx == null || ctx.userId() == null) {
+            throw new com.school.erp.exception.UnauthorizedException("Authentication required to view your attendance.");
+        }
+        Staff staff = staffRepository.findBySchoolIdAndUserId(schoolId, ctx.userId())
+                .or(() -> staffRepository.findByUserId(ctx.userId()))
+                .orElseThrow(() -> new com.school.erp.exception.ResourceNotFoundException("Staff profile not found for the current user."));
+        return getStaffMonthlyAttendance(schoolId, staff.getId(), year, month);
+    }
+
+    @Transactional(readOnly = true)
     public StaffAttendanceReportDTO getAttendanceMonthlyReport(Long schoolId, Integer year, Integer month, Long departmentId) {
         int y = year != null ? year : LocalDate.now().getYear();
         int m = month != null ? month : LocalDate.now().getMonthValue();
@@ -477,6 +502,10 @@ public class StaffAttendanceService {
                 .findByStaffIdAndAttendanceDate(staff.getId(), today)
                 .orElse(new StaffAttendance());
 
+        String previousStatus = attendance.getStatus();
+        LocalTime previousIn = attendance.getCheckInTime();
+        LocalTime previousOut = attendance.getCheckOutTime();
+
         attendance.setSchool(school);
         attendance.setStaff(staff);
         attendance.setAttendanceDate(today);
@@ -505,7 +534,28 @@ public class StaffAttendanceService {
             attendance.setNotes(request.getNotes());
         }
 
-        return mapToDTO(staffAttendanceRepository.save(attendance), staff);
+        StaffAttendance saved = staffAttendanceRepository.save(attendance);
+        if (!Objects.equals(previousStatus, saved.getStatus())
+                || !Objects.equals(previousIn, saved.getCheckInTime())
+                || !Objects.equals(previousOut, saved.getCheckOutTime())) {
+            notifyAttendance(schoolId, staff, saved);
+        }
+        return mapToDTO(saved, staff);
+    }
+
+    private void notifyAttendance(Long schoolId, Staff staff, StaffAttendance attendance) {
+        if (notificationService == null || staff.getUserId() == null || attendance.getId() == null) {
+            return;
+        }
+        LocalDate date = attendance.getAttendanceDate();
+        String status = Objects.toString(attendance.getStatus(), "").replace('_', ' ');
+        String checkIn = attendance.getCheckInTime() == null ? "" : " Check-in " + attendance.getCheckInTime().withSecond(0).withNano(0) + ".";
+        String checkOut = attendance.getCheckOutTime() == null ? "" : " Check-out " + attendance.getCheckOutTime().withSecond(0).withNano(0) + ".";
+        Long attendanceId = attendance.getId();
+        NotificationDelivery.afterCommit(() -> notificationService.notifyStaffMember(schoolId, staff,
+                NotificationType.STAFF_ATTENDANCE_UPDATED, NotificationPriority.NORMAL, "Your attendance",
+                "Your attendance for " + date + " was recorded as " + status.toLowerCase(Locale.ROOT) + "." + checkIn + checkOut,
+                "/app/hr/my-attendance", "STAFF_ATTENDANCE", attendanceId, Map.of("date", date.toString())));
     }
 
     @Transactional(readOnly = true)

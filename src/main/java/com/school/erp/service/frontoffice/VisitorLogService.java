@@ -116,18 +116,7 @@ public class VisitorLogService {
                         metadata
                 );
             }
-            notificationService.notifySchoolAdmins(
-                    schoolId,
-                    NotificationType.VISITOR_CHECKED_IN,
-                    NotificationPriority.LOW,
-                    "Visitor Checked In: " + saved.getVisitorName(),
-                    saved.getVisitorName() + " checked in at " + saved.getTimeIn() + " (Purpose: " + saved.getPurpose() + ").",
-                    "/front-office/visitors",
-                    "View Visitor Log",
-                    "VISITOR_LOG",
-                    String.valueOf(saved.getId()),
-                    metadata
-            );
+            // Per product requirement (New Bugs R229): do not flood admins with visitor check-in alerts.
         }
 
         return mapToResponse(saved);

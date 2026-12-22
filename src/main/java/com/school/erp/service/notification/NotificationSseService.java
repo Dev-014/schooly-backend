@@ -16,23 +16,25 @@ public class NotificationSseService {
 
     private static final long SSE_TIMEOUT_MS = 30 * 60 * 1000L; // 30 minutes
     private static final int MAX_EMITTERS_PER_USER = 3;
-    private final Map<Long, List<SseEmitter>> emittersByUser = new ConcurrentHashMap<>();
+    private record Connection(SseEmitter emitter, Long schoolId, String role) {}
+
+    private final Map<Long, List<Connection>> emittersByUser = new ConcurrentHashMap<>();
 
     /**
      * Registers an SSE emitter for the given user and sends an initial connected event.
      * Caps active emitters per user so leaked tabs never accumulate unbounded connections.
      */
-    public SseEmitter subscribe(Long userId) {
+    public SseEmitter subscribe(Long userId, Long schoolId, String role) {
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
-        List<SseEmitter> list = emittersByUser.computeIfAbsent(userId, k -> new CopyOnWriteArrayList<>());
+        List<Connection> list = emittersByUser.computeIfAbsent(userId, k -> new CopyOnWriteArrayList<>());
         while (list.size() >= MAX_EMITTERS_PER_USER) {
-            SseEmitter oldest = list.remove(0);
+            SseEmitter oldest = list.remove(0).emitter();
             try {
                 oldest.complete();
             } catch (Exception ignored) {
             }
         }
-        list.add(emitter);
+        list.add(new Connection(emitter, schoolId, role));
 
         Runnable removeEmitter = () -> remove(userId, emitter);
         emitter.onCompletion(removeEmitter);
@@ -51,15 +53,19 @@ public class NotificationSseService {
     /**
      * Pushes a lightweight notification event to all active SSE connections for a user.
      */
-    public void sendToUser(Long userId, Object payload) {
+    public void sendToUser(Long userId, Long schoolId, String role, Object payload) {
         if (userId == null) {
             return;
         }
-        List<SseEmitter> emitters = emittersByUser.get(userId);
+        List<Connection> emitters = emittersByUser.get(userId);
         if (emitters == null || emitters.isEmpty()) {
             return;
         }
-        for (SseEmitter emitter : emitters) {
+        for (Connection connection : emitters) {
+            if (!java.util.Objects.equals(connection.schoolId(), schoolId) || !role.equals(connection.role())) {
+                continue;
+            }
+            SseEmitter emitter = connection.emitter();
             try {
                 emitter.send(SseEmitter.event().name("notification").data(payload));
             } catch (Exception ex) {
@@ -74,9 +80,10 @@ public class NotificationSseService {
         if (emittersByUser.isEmpty()) {
             return;
         }
-        for (Map.Entry<Long, List<SseEmitter>> entry : emittersByUser.entrySet()) {
+        for (Map.Entry<Long, List<Connection>> entry : emittersByUser.entrySet()) {
             Long userId = entry.getKey();
-            for (SseEmitter emitter : entry.getValue()) {
+            for (Connection connection : entry.getValue()) {
+                SseEmitter emitter = connection.emitter();
                 try {
                     emitter.send(SseEmitter.event().comment("keepalive"));
                 } catch (Exception ex) {
@@ -95,9 +102,9 @@ public class NotificationSseService {
     }
 
     private void remove(Long userId, SseEmitter emitter) {
-        List<SseEmitter> emitters = emittersByUser.get(userId);
+        List<Connection> emitters = emittersByUser.get(userId);
         if (emitters != null) {
-            emitters.remove(emitter);
+            emitters.removeIf(connection -> connection.emitter() == emitter);
             if (emitters.isEmpty()) {
                 emittersByUser.remove(userId);
             }

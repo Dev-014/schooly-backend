@@ -11,12 +11,15 @@ import com.school.erp.entity.exam.ExamAdmitCard;
 import com.school.erp.entity.exam.ExamApplicability;
 import com.school.erp.entity.exam.ExamSchedule;
 import com.school.erp.entity.exam.ExamSetup;
+import com.school.erp.entity.finance.FeeDue;
 import com.school.erp.entity.notification.NotificationPriority;
 import com.school.erp.entity.notification.NotificationType;
 import com.school.erp.exception.BadRequestException;
 import com.school.erp.exception.ResourceNotFoundException;
 import com.school.erp.repository.superadmin.SchoolRepository;
 import com.school.erp.repository.academic.SectionRepository;
+import com.school.erp.repository.finance.FeeDueRepository;
+import com.school.erp.repository.finance.StudentFeeAggregation;
 import com.school.erp.repository.student.StudentRepository;
 import com.school.erp.repository.exam.ExamAdmitCardRepository;
 import com.school.erp.repository.exam.ExamApplicabilityRepository;
@@ -25,16 +28,21 @@ import com.school.erp.repository.exam.ExamSetupRepository;
 import com.school.erp.security.AuthContextService;
 import com.school.erp.service.notification.NotificationService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -44,6 +52,7 @@ import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class ExamAdmitCardService {
 
     private final AuthContextService authContextService;
@@ -54,11 +63,203 @@ public class ExamAdmitCardService {
     private final StudentRepository studentRepository;
     private final SchoolRepository schoolRepository;
     private final SectionRepository sectionRepository;
+    private final FeeDueRepository feeDueRepository;
 
     @Autowired(required = false)
     private NotificationService notificationService;
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("hh:mm a");
+
+    /**
+     * Resolves the fee-clearance cutoff date for an exam:
+     * earliest scheduled exam date for the class (if available), then term start date, then today.
+     */
+    @Transactional(readOnly = true)
+    public LocalDate resolveExamFeeCutoffDate(Long schoolId, ExamSetup setup, Long classId) {
+        if (setup != null && schoolId != null && classId != null) {
+            List<ExamSchedule> schedules = examScheduleRepository
+                    .findBySchoolIdAndExamSetupIdAndSchoolClassIdOrderByExamDateAscStartTimeAsc(
+                            schoolId, setup.getId(), classId);
+            if (schedules != null && !schedules.isEmpty() && schedules.get(0).getExamDate() != null) {
+                return schedules.get(0).getExamDate();
+            }
+        }
+        if (setup != null && setup.getTerm() != null && setup.getTerm().getStartDate() != null) {
+            return setup.getTerm().getStartDate();
+        }
+        return LocalDate.now();
+    }
+
+    /**
+     * Returns true when the student has NO unpaid fee dues with due_date <= examCutoffDate.
+     * Future installments due after the exam do not block the admit card.
+     */
+    @Transactional(readOnly = true)
+    public boolean isStudentFeesPaid(Long schoolId, Long studentId) {
+        return isStudentFeesPaidForExam(schoolId, studentId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isStudentFeesPaidForExam(Long schoolId, Long studentId, Long examSetupId) {
+        if (schoolId == null || studentId == null) {
+            return false;
+        }
+        LocalDate cutoffDate = LocalDate.now();
+        if (examSetupId != null) {
+            ExamSetup setup = examSetupRepository.findByIdAndSchoolId(examSetupId, schoolId).orElse(null);
+            Student student = studentRepository.findById(studentId).orElse(null);
+            Long classId = (student != null && student.getSchoolClass() != null) ? student.getSchoolClass().getId() : null;
+            cutoffDate = resolveExamFeeCutoffDate(schoolId, setup, classId);
+        }
+        List<FeeDue> dues = feeDueRepository.findByStudentIdAndSchoolIdOrderByDueDateAsc(studentId, schoolId);
+        if (dues == null || dues.isEmpty()) {
+            return true;
+        }
+        for (FeeDue due : dues) {
+            if (due.getDueDate() == null || due.getDueDate().isAfter(cutoffDate)) {
+                continue;
+            }
+            BigDecimal amount = due.getAmount() != null ? due.getAmount() : BigDecimal.ZERO;
+            BigDecimal paid = due.getPaidAmount() != null ? due.getPaidAmount() : BigDecimal.ZERO;
+            BigDecimal discount = due.getDiscountAmount() != null ? due.getDiscountAmount() : BigDecimal.ZERO;
+            if (amount.subtract(paid).subtract(discount).compareTo(BigDecimal.ZERO) > 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Batch-computes the set of student IDs with NO unpaid fee dues on or before the exam cutoff date.
+     */
+    private Set<Long> findPaidStudentIds(Long schoolId, ExamSetup setup, List<Student> students) {
+        if (students == null || students.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Map<Long, List<Long>> studentIdsByClass = new HashMap<>();
+        for (Student s : students) {
+            if (s.getId() == null) continue;
+            Long cId = s.getSchoolClass() != null ? s.getSchoolClass().getId() : -1L;
+            studentIdsByClass.computeIfAbsent(cId, k -> new ArrayList<>()).add(s.getId());
+        }
+        Set<Long> eligibleIds = new HashSet<>();
+        for (Map.Entry<Long, List<Long>> entry : studentIdsByClass.entrySet()) {
+            Long classId = entry.getKey() == -1L ? null : entry.getKey();
+            List<Long> ids = entry.getValue();
+            LocalDate cutoffDate = resolveExamFeeCutoffDate(schoolId, setup, classId);
+            List<Long> blockedList = feeDueRepository.findStudentIdsWithUnpaidDueOnOrBefore(ids, cutoffDate);
+            Set<Long> blockedSet = blockedList != null ? new HashSet<>(blockedList) : Collections.emptySet();
+            for (Long id : ids) {
+                if (!blockedSet.contains(id)) {
+                    eligibleIds.add(id);
+                }
+            }
+        }
+        return eligibleIds;
+    }
+
+    /**
+     * Automatically creates/generates admit cards for all applicable exams where the student has no unpaid pre-exam fees.
+     * Safe to invoke after any successful fee payment settlement.
+     */
+    @Transactional
+    public int autoGenerateForStudentIfFeesPaid(Long schoolId, Long studentId) {
+        Student student = studentRepository.findById(studentId).orElse(null);
+        if (student == null || student.getSchoolClass() == null || student.getSchool() == null
+                || !Objects.equals(student.getSchool().getId(), schoolId)) {
+            return 0;
+        }
+        School school = student.getSchool();
+        Section section = student.getSectionId() != null
+                ? sectionRepository.findById(student.getSectionId()).orElse(null)
+                : null;
+
+        List<ExamSetup> setups = examSetupRepository.findBySchoolIdOrderByOrderNoAsc(schoolId);
+        if (setups == null || setups.isEmpty()) {
+            return 0;
+        }
+
+        int generatedCount = 0;
+        for (ExamSetup setup : setups) {
+            if (!isStudentFeesPaidForExam(schoolId, studentId, setup.getId())) {
+                continue;
+            }
+            List<ExamApplicability> applicabilities = examApplicabilityRepository
+                    .findBySchoolIdAndExamSetupId(schoolId, setup.getId());
+            if (!applicabilities.isEmpty()) {
+                boolean applicable = applicabilities.stream().anyMatch(app ->
+                        app.getSchoolClass().getId().equals(student.getSchoolClass().getId())
+                                && (app.getSection() == null || student.getSectionId() == null
+                                || app.getSection().getId().equals(student.getSectionId())));
+                if (!applicable) {
+                    continue;
+                }
+            }
+
+            Optional<ExamAdmitCard> existingOpt = examAdmitCardRepository
+                    .findBySchoolIdAndExamSetupIdAndStudentId(schoolId, setup.getId(), studentId);
+            ExamAdmitCard card = existingOpt.orElse(null);
+            boolean newlyIssued = false;
+            if (card == null) {
+                card = new ExamAdmitCard();
+                card.setSchool(school);
+                card.setExamSetup(setup);
+                card.setStudent(student);
+                card.setSchoolClass(student.getSchoolClass());
+                card.setSection(section);
+                card.setRollNumber(student.getRollNumber());
+                card.setCardNumber(buildCardNumber(schoolId, setup.getId(), student));
+                card.setStatus("GENERATED");
+                card.setGeneratedAt(LocalDateTime.now());
+                newlyIssued = true;
+            } else if ("PENDING".equalsIgnoreCase(card.getStatus())) {
+                card.setStatus("GENERATED");
+                card.setGeneratedAt(LocalDateTime.now());
+                if (card.getCardNumber() == null) {
+                    card.setCardNumber(buildCardNumber(schoolId, setup.getId(), student));
+                }
+                newlyIssued = true;
+            }
+
+            if (newlyIssued) {
+                ExamAdmitCard saved = examAdmitCardRepository.save(card);
+                generatedCount++;
+                if (notificationService != null) {
+                    try {
+                        notificationService.notifyStudentAndParents(
+                                schoolId,
+                                student,
+                                NotificationType.EXAM_ADMIT_CARD_READY,
+                                NotificationPriority.HIGH,
+                                "Admit Card Ready",
+                                "Fees paid! Admit card for " + student.getName() + " (" + setup.getName() + ") is now ready.",
+                                "/exams/admit-cards",
+                                "Download Admit Card",
+                                "EXAM_ADMIT_CARD",
+                                String.valueOf(saved.getId()),
+                                Map.of(
+                                        "admitCardId", saved.getId() != null ? saved.getId() : 0L,
+                                        "cardNumber", saved.getCardNumber() != null ? saved.getCardNumber() : "",
+                                        "examSetupId", setup.getId(),
+                                        "examName", setup.getName(),
+                                        "studentId", student.getId()
+                                )
+                        );
+                    } catch (Exception ex) {
+                        log.warn("Failed to notify student {} about auto-generated admit card: {}", studentId, ex.getMessage());
+                    }
+                }
+            }
+        }
+        return generatedCount;
+    }
+
+    private String buildCardNumber(Long schoolId, Long examSetupId, Student student) {
+        String identifier = (student.getAdmissionNo() != null && !student.getAdmissionNo().isBlank())
+                ? student.getAdmissionNo()
+                : String.valueOf(student.getId());
+        return "AC-" + schoolId + "-" + examSetupId + "-" + identifier;
+    }
 
     @Transactional
     public Page<AdmitCardRosterItemResponse> filterAdmitCards(
@@ -208,6 +409,14 @@ public class ExamAdmitCardService {
                             a.getSchoolClass().getId().equals(s.getSchoolClass().getId()) &&
                             (a.getSection() == null || s.getSectionId() == null || a.getSection().getId().equals(s.getSectionId()))))
                     .collect(Collectors.toList());
+        }
+
+        Set<Long> paidStudentIds = findPaidStudentIds(schoolId, setup, studentsToProcess);
+        studentsToProcess = studentsToProcess.stream()
+                .filter(s -> paidStudentIds.contains(s.getId()))
+                .collect(Collectors.toList());
+        if (studentsToProcess.isEmpty()) {
+            throw new BadRequestException("Admit card cannot be generated while fees due on or before the exam date remain unpaid.");
         }
 
         School school = schoolRepository.findById(schoolId)
@@ -445,12 +654,25 @@ public class ExamAdmitCardService {
             sectionRepository.findAllById(sectionIds).forEach(sec -> sectionMap.put(sec.getId(), sec));
         }
 
+        Set<Long> paidStudentIds = findPaidStudentIds(schoolId, setup, students);
+
         List<ExamAdmitCard> toSave = new ArrayList<>();
+        List<ExamAdmitCard> toDelete = new ArrayList<>();
         for (Student student : students) {
             if (student.getSchoolClass() == null) {
                 continue;
             }
+            boolean isPaid = paidStudentIds.contains(student.getId());
             ExamAdmitCard card = existingByStudentId.get(student.getId());
+
+            if (!isPaid) {
+                // Fees not paid: admit card must not appear
+                if (card != null) {
+                    toDelete.add(card);
+                }
+                continue;
+            }
+
             if (card == null) {
                 card = new ExamAdmitCard();
                 card.setSchool(school);
@@ -461,14 +683,20 @@ public class ExamAdmitCardService {
                     card.setSection(sectionMap.get(student.getSectionId()));
                 }
                 card.setRollNumber(student.getRollNumber());
-                String identifier = (student.getAdmissionNo() != null && !student.getAdmissionNo().isBlank())
-                        ? student.getAdmissionNo()
-                        : String.valueOf(student.getId());
-                card.setCardNumber("AC-" + schoolId + "-" + setup.getId() + "-" + identifier);
-                card.setStatus("PENDING");
+                card.setCardNumber(buildCardNumber(schoolId, setup.getId(), student));
+                card.setStatus("GENERATED");
+                card.setGeneratedAt(LocalDateTime.now());
                 toSave.add(card);
             } else {
                 boolean changed = false;
+                if ("PENDING".equalsIgnoreCase(card.getStatus())) {
+                    card.setStatus("GENERATED");
+                    card.setGeneratedAt(LocalDateTime.now());
+                    if (card.getCardNumber() == null) {
+                        card.setCardNumber(buildCardNumber(schoolId, setup.getId(), student));
+                    }
+                    changed = true;
+                }
                 if (card.getSchoolClass() == null || !card.getSchoolClass().getId().equals(student.getSchoolClass().getId())) {
                     card.setSchoolClass(student.getSchoolClass());
                     changed = true;
@@ -486,6 +714,9 @@ public class ExamAdmitCardService {
                     toSave.add(card);
                 }
             }
+        }
+        if (!toDelete.isEmpty()) {
+            examAdmitCardRepository.deleteAll(toDelete);
         }
         if (!toSave.isEmpty()) {
             examAdmitCardRepository.saveAll(toSave);

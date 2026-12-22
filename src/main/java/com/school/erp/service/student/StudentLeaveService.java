@@ -25,6 +25,7 @@ import com.school.erp.security.AuthContextService;
 import com.school.erp.security.AuthenticatedUser;
 import com.school.erp.service.academic.AcademicService;
 import com.school.erp.service.notification.NotificationService;
+import com.school.erp.service.notification.NotificationDelivery;
 import com.school.erp.service.file.FileManagementService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -198,7 +199,7 @@ public class StudentLeaveService {
         
         StudentLeave saved = leaveRepository.save(leave);
 
-        if (notificationService != null) {
+        if (notificationService != null && "PENDING".equalsIgnoreCase(saved.getStatus())) {
             String title = "Student Leave";
             String message = student.getName() + " applied for leave (" + saved.getFromDate() + " to " + saved.getToDate() + ").";
             Map<String, Object> metadata = Map.of(
@@ -209,7 +210,7 @@ public class StudentLeaveService {
                     "toDate", saved.getToDate().toString()
             );
 
-            notificationService.notifyClassTeachersOfStudent(
+            NotificationDelivery.afterCommit(() -> notificationService.notifyClassTeachersOfStudent(
                     effectiveSchoolId,
                     student,
                     NotificationType.STUDENT_LEAVE_REQUESTED,
@@ -221,20 +222,8 @@ public class StudentLeaveService {
                     "STUDENT_LEAVE",
                     String.valueOf(saved.getId()),
                     metadata
-            );
+            ));
 
-            notificationService.notifySchoolAdmins(
-                    effectiveSchoolId,
-                    NotificationType.STUDENT_LEAVE_REQUESTED,
-                    NotificationPriority.MEDIUM,
-                    title,
-                    message,
-                    "/app/leave?tab=student",
-                    "Review Leave",
-                    "STUDENT_LEAVE",
-                    String.valueOf(saved.getId()),
-                    metadata
-            );
         }
 
         return toResponse(saved);
@@ -271,8 +260,9 @@ public class StudentLeaveService {
         StudentLeave saved = leaveRepository.save(leave);
 
         if (notificationService != null && saved.getStudent() != null && saved.getStatus() != null
-                && !saved.getStatus().equalsIgnoreCase(oldStatus)) {
-            notificationService.notifyStudentAndParents(
+                && !saved.getStatus().equalsIgnoreCase(oldStatus)
+                && ("APPROVED".equalsIgnoreCase(saved.getStatus()) || "REJECTED".equalsIgnoreCase(saved.getStatus()))) {
+            NotificationDelivery.afterCommit(() -> notificationService.notifyStudentAndParents(
                     effectiveSchoolId,
                     saved.getStudent(),
                     NotificationType.STUDENT_LEAVE_STATUS_UPDATED,
@@ -288,7 +278,7 @@ public class StudentLeaveService {
                             "studentId", saved.getStudent().getId(),
                             "status", saved.getStatus()
                     )
-            );
+            ));
         }
 
         return toResponse(saved);

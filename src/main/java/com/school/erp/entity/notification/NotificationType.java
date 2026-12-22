@@ -12,6 +12,7 @@ public enum NotificationType {
     TEACHER_REMARK_ADDED,
 
     // Attendance
+    STAFF_ATTENDANCE_UPDATED,
     ATTENDANCE_PRESENT,
     ATTENDANCE_ABSENT,
     ATTENDANCE_LATE,

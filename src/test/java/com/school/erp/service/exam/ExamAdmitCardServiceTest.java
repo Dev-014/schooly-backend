@@ -9,8 +9,12 @@ import com.school.erp.entity.academic.Section;
 import com.school.erp.entity.student.Student;
 import com.school.erp.entity.exam.ExamAdmitCard;
 import com.school.erp.entity.exam.ExamSetup;
+import com.school.erp.entity.finance.FeeDue;
+import com.school.erp.exception.BadRequestException;
 import com.school.erp.repository.superadmin.SchoolRepository;
 import com.school.erp.repository.academic.SectionRepository;
+import com.school.erp.repository.finance.FeeDueRepository;
+import com.school.erp.repository.finance.StudentFeeAggregation;
 import com.school.erp.repository.student.StudentRepository;
 import com.school.erp.repository.exam.ExamAdmitCardRepository;
 import com.school.erp.repository.exam.ExamApplicabilityRepository;
@@ -61,8 +65,32 @@ class ExamAdmitCardServiceTest {
     @Mock
     private SectionRepository sectionRepository;
 
+    @Mock
+    private FeeDueRepository feeDueRepository;
+
     @InjectMocks
     private ExamAdmitCardService examAdmitCardService;
+
+    private StudentFeeAggregation feeAgg(Long studentId, long total, long paid, long discount) {
+        return new StudentFeeAggregation() {
+            @Override
+            public Long getStudentId() { return studentId; }
+            @Override
+            public java.math.BigDecimal getTotalFees() { return java.math.BigDecimal.valueOf(total); }
+            @Override
+            public java.math.BigDecimal getAmountPaid() { return java.math.BigDecimal.valueOf(paid); }
+            @Override
+            public java.math.BigDecimal getDiscountAmount() { return java.math.BigDecimal.valueOf(discount); }
+        };
+    }
+
+    private StudentFeeAggregation paidAgg(Long studentId) {
+        return feeAgg(studentId, 5000, 5000, 0);
+    }
+
+    private StudentFeeAggregation unpaidAgg(Long studentId) {
+        return feeAgg(studentId, 5000, 1000, 0);
+    }
 
     private School school;
     private SchoolClass schoolClass10;
@@ -239,6 +267,66 @@ class ExamAdmitCardServiceTest {
         assertEquals(1, responses.size());
         assertEquals("GENERATED", responses.get(0).getStatus());
         assertEquals("AC-4-4-ADM-16", responses.get(0).getCardNumber());
+    }
+
+    @Test
+    void generateAdmitCards_UnpaidStudent_ThrowsBadRequest() {
+        when(authContextService.resolveSchoolId(4L)).thenReturn(4L);
+        when(examSetupRepository.findByIdAndSchoolId(4L, 4L)).thenReturn(Optional.of(examSetup));
+        when(studentRepository.findAllById(List.of(16L))).thenReturn(List.of(student1));
+        when(feeDueRepository.findStudentIdsWithUnpaidDueOnOrBefore(eq(List.of(16L)), any()))
+                .thenReturn(List.of(16L));
+
+        GenerateAdmitCardRequest req = new GenerateAdmitCardRequest();
+        req.setExamSetupId(4L);
+        req.setStudentIds(List.of(16L));
+
+        assertThrows(BadRequestException.class, () -> examAdmitCardService.generateAdmitCards(4L, req));
+        verify(examAdmitCardRepository, never()).saveAll(any());
+    }
+
+    @Test
+    void autoGenerateForStudentIfFeesPaid_PaidStudent_CreatesGeneratedCard() {
+        FeeDue paidDue = new FeeDue();
+        paidDue.setAmount(java.math.BigDecimal.valueOf(5000));
+        paidDue.setPaidAmount(java.math.BigDecimal.valueOf(5000));
+        paidDue.setDiscountAmount(java.math.BigDecimal.ZERO);
+
+        when(feeDueRepository.findByStudentIdAndSchoolIdOrderByDueDateAsc(16L, 4L)).thenReturn(List.of(paidDue));
+        when(studentRepository.findById(16L)).thenReturn(Optional.of(student1));
+        when(sectionRepository.findById(6L)).thenReturn(Optional.of(sectionA));
+        when(examSetupRepository.findBySchoolIdOrderByOrderNoAsc(4L)).thenReturn(List.of(examSetup));
+        when(examApplicabilityRepository.findBySchoolIdAndExamSetupId(4L, 4L)).thenReturn(List.of());
+        when(examAdmitCardRepository.findBySchoolIdAndExamSetupIdAndStudentId(4L, 4L, 16L)).thenReturn(Optional.empty());
+        when(examAdmitCardRepository.save(any(ExamAdmitCard.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        int created = examAdmitCardService.autoGenerateForStudentIfFeesPaid(4L, 16L);
+
+        assertEquals(1, created);
+        verify(examAdmitCardRepository).save(argThat(card ->
+                "GENERATED".equals(card.getStatus()) && "AC-4-4-ADM-16".equals(card.getCardNumber())));
+    }
+
+    @Test
+    void filterAdmitCards_UnpaidStudent_DoesNotCreateOrKeepAdmitCard() {
+        when(authContextService.resolveSchoolId(4L)).thenReturn(4L);
+        when(examSetupRepository.findByIdAndSchoolId(4L, 4L)).thenReturn(Optional.of(examSetup));
+        when(studentRepository.findBySchoolId(4L)).thenReturn(List.of(student1, student2));
+        when(feeDueRepository.findStudentIdsWithUnpaidDueOnOrBefore(eq(List.of(16L, 12L)), any()))
+                .thenReturn(List.of(12L));
+        when(examAdmitCardRepository.findBySchoolIdAndExamSetupId(4L, 4L)).thenReturn(List.of());
+        when(sectionRepository.findAllById(any())).thenReturn(List.of(sectionA));
+        when(examAdmitCardRepository.filterAdmitCards(eq(4L), eq(4L), isNull(), isNull(), isNull(), any()))
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 10), 0));
+
+        examAdmitCardService.filterAdmitCards(4L, 4L, null, null, null, PageRequest.of(0, 10));
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<List<ExamAdmitCard>> captor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(examAdmitCardRepository).saveAll(captor.capture());
+        assertEquals(1, captor.getValue().size());
+        assertEquals(16L, captor.getValue().get(0).getStudent().getId());
+        assertEquals("GENERATED", captor.getValue().get(0).getStatus());
     }
 
     @Test

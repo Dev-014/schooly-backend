@@ -1,13 +1,28 @@
 package com.school.erp.repository.finance;
 
 import com.school.erp.entity.finance.FeeDue;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+
+import java.time.LocalDate;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
 
 @Repository
 public interface FeeDueRepository extends JpaRepository<FeeDue, Long> {
+    @Query("""
+        SELECT d.id FROM FeeDue d
+        WHERE d.id > :afterId
+          AND ((d.dueDate = :today AND (d.dueReminderForDate IS NULL OR d.dueReminderForDate <> d.dueDate))
+            OR (d.dueDate = :yesterday AND (d.overdueAlertForDate IS NULL OR d.overdueAlertForDate <> d.dueDate)))
+          AND d.status IN ('PENDING', 'UNPAID', 'PARTIAL', 'PARTIALLY_PAID', 'OVERDUE')
+          AND d.amount - COALESCE(d.paidAmount, 0) - COALESCE(d.discountAmount, 0) > 0
+        ORDER BY d.id
+        """)
+    List<Long> findFeeNotificationCandidates(LocalDate today, LocalDate yesterday, Long afterId, Pageable page);
+
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"feeCategory"})
     List<FeeDue> findByStudentIdAndSchoolIdOrderByDueDateAsc(Long studentId, Long schoolId);
 
@@ -39,6 +54,14 @@ public interface FeeDueRepository extends JpaRepository<FeeDue, Long> {
     List<Long> findOverdueStudentIds(
             @org.springframework.data.repository.query.Param("studentIds") List<Long> studentIds,
             @org.springframework.data.repository.query.Param("today") java.time.LocalDate today);
+
+    @org.springframework.data.jpa.repository.Query("SELECT DISTINCT d.student.id FROM FeeDue d " +
+           "WHERE d.student.id IN :studentIds " +
+           "AND d.dueDate IS NOT NULL AND d.dueDate <= :cutoffDate " +
+           "AND (COALESCE(d.amount, 0) - COALESCE(d.paidAmount, 0) - COALESCE(d.discountAmount, 0)) > 0")
+    List<Long> findStudentIdsWithUnpaidDueOnOrBefore(
+            @org.springframework.data.repository.query.Param("studentIds") List<Long> studentIds,
+            @org.springframework.data.repository.query.Param("cutoffDate") java.time.LocalDate cutoffDate);
 
     @org.springframework.data.jpa.repository.Query("SELECT SUM(d.amount) AS totalFees, SUM(d.paidAmount) AS amountPaid, SUM(COALESCE(d.discountAmount, 0)) AS discountAmount " +
            "FROM FeeDue d WHERE d.school.id = :schoolId")

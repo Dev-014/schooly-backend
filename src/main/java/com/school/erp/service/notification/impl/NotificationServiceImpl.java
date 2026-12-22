@@ -8,6 +8,7 @@ import com.school.erp.entity.auth.User;
 import com.school.erp.entity.auth.UserAssignment;
 import com.school.erp.entity.auth.UserRole;
 import com.school.erp.entity.auth.UserSchoolRole;
+import com.school.erp.entity.auth.RoleArchetype;
 import com.school.erp.entity.hr.Staff;
 import com.school.erp.entity.notification.Notification;
 import com.school.erp.entity.notification.NotificationCategory;
@@ -16,10 +17,12 @@ import com.school.erp.entity.notification.NotificationType;
 import com.school.erp.entity.student.Student;
 import com.school.erp.entity.student.StudentParent;
 import com.school.erp.exception.ResourceNotFoundException;
+import com.school.erp.exception.ForbiddenException;
 import com.school.erp.repository.academic.ClassTeacherAssignmentRepository;
 import com.school.erp.repository.auth.UserAssignmentRepository;
 import com.school.erp.repository.auth.UserRepository;
 import com.school.erp.repository.auth.UserSchoolRoleRepository;
+import com.school.erp.repository.auth.UserRoleMappingRepository;
 import com.school.erp.repository.notification.NotificationRepository;
 import com.school.erp.repository.student.StudentParentRepository;
 import com.school.erp.repository.student.StudentRepository;
@@ -27,6 +30,9 @@ import com.school.erp.security.AuthContextHolder;
 import com.school.erp.security.AuthenticatedUser;
 import com.school.erp.service.notification.FcmPushService;
 import com.school.erp.service.notification.NotificationService;
+import com.school.erp.service.notification.NotificationPolicy;
+import com.school.erp.service.notification.NotificationDelivery;
+import com.school.erp.service.auth.AuthorizationService;
 import com.school.erp.service.notification.NotificationSseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -54,6 +60,8 @@ public class NotificationServiceImpl implements NotificationService {
     private final UserAssignmentRepository userAssignmentRepository;
     private final FcmPushService fcmPushService;
     private final NotificationSseService notificationSseService;
+    private final UserRoleMappingRepository userRoleMappingRepository;
+    private final AuthorizationService authorizationService;
 
     private void pushSse(List<Notification> notifications) {
         if (notifications == null || notifications.isEmpty()) {
@@ -61,7 +69,7 @@ public class NotificationServiceImpl implements NotificationService {
         }
         for (Notification n : notifications) {
             if (n.getUserId() != null) {
-                notificationSseService.sendToUser(n.getUserId(), Map.of(
+                notificationSseService.sendToUser(n.getUserId(), n.getSchoolId(), n.getTargetRole(), Map.of(
                         "id", n.getId() != null ? n.getId() : 0L,
                         "type", n.getNotificationType() != null ? n.getNotificationType().name() : "",
                         "title", n.getTitle() != null ? n.getTitle() : ""
@@ -96,13 +104,13 @@ public class NotificationServiceImpl implements NotificationService {
             NotificationPriority priority,
             Pageable pageable
     ) {
-        String effectiveRole = resolveFilterRole(userId, schoolId, targetRole);
-        Page<Notification> page = (effectiveRole != null)
-                ? notificationRepository.filterNotificationsByRole(
-                        schoolId, userId, effectiveRole, isRead, category, notificationType, priority, pageable)
-                : notificationRepository.filterNotifications(
-                        schoolId, userId, isRead, category, notificationType, priority, pageable);
-        return page.map(NotificationResponse::fromEntity);
+        String role = sessionRole(userId);
+        Set<NotificationType> types = NotificationPolicy.allowedTypes(role);
+        if (types.isEmpty()) {
+            return Page.empty(pageable);
+        }
+        return notificationRepository.filterVisible(schoolId, userId, role, types, isRead, category,
+                notificationType, priority, pageable).map(NotificationResponse::fromEntity);
     }
 
     @Override
@@ -114,52 +122,32 @@ public class NotificationServiceImpl implements NotificationService {
     @Override
     @Transactional(readOnly = true)
     public NotificationCountResponse getUnreadSummary(Long userId, Long schoolId, String targetRole) {
-        String effectiveRole = resolveFilterRole(userId, schoolId, targetRole);
-        long unreadCount = (effectiveRole != null)
-                ? notificationRepository.countUnreadByRole(schoolId, userId, effectiveRole)
-                : notificationRepository.countBySchoolIdAndUserIdAndIsReadFalse(schoolId, userId);
-        long totalCount = (effectiveRole != null)
-                ? notificationRepository.countTotalByRole(schoolId, userId, effectiveRole)
-                : notificationRepository.countBySchoolIdAndUserId(schoolId, userId);
-
-        List<Object[]> categoryCounts = (effectiveRole != null)
-                ? notificationRepository.countUnreadGroupedByCategoryAndRole(schoolId, userId, effectiveRole)
-                : notificationRepository.countUnreadGroupedByCategory(schoolId, userId);
-
-        Map<String, Long> unreadByCategory = new HashMap<>();
-        for (Object[] row : categoryCounts) {
-            if (row[0] != null && row[1] != null) {
-                unreadByCategory.put(row[0].toString(), (Long) row[1]);
-            }
+        String role = sessionRole(userId);
+        Set<NotificationType> types = NotificationPolicy.allowedTypes(role);
+        if (types.isEmpty()) {
+            return new NotificationCountResponse(0, 0, Map.of());
         }
-
-        return new NotificationCountResponse(unreadCount, totalCount, unreadByCategory);
+        Map<String, Long> unreadByCategory = new HashMap<>();
+        for (Object[] row : notificationRepository.countUnreadVisibleByCategory(schoolId, userId, role, types)) {
+            unreadByCategory.put(row[0].toString(), (Long) row[1]);
+        }
+        long unreadCount = unreadByCategory.values().stream().mapToLong(Long::longValue).sum();
+        return new NotificationCountResponse(unreadCount,
+                notificationRepository.countVisible(schoolId, userId, role, types), unreadByCategory);
     }
 
-    private String resolveFilterRole(Long userId, Long schoolId, String requestedRole) {
-        if (requestedRole != null && !requestedRole.isBlank() && !"ALL".equalsIgnoreCase(requestedRole.trim())) {
-            return requestedRole.trim().toUpperCase();
-        }
-        // If user holds multiple active roles in this school, scope to their active session persona
-        AuthenticatedUser currentUser = AuthContextHolder.get();
-        if (currentUser != null && currentUser.role() != null && currentUser.userId() != null && currentUser.userId().equals(userId)) {
-            List<UserSchoolRole> roles = userSchoolRoleRepository.findByUserIdAndSchoolId(userId, schoolId);
-            long distinctRoles = roles.stream()
-                    .filter(r -> "ACTIVE".equalsIgnoreCase(r.getStatus()) && r.getRole() != null)
-                    .map(UserSchoolRole::getRole)
-                    .distinct()
-                    .count();
-            if (distinctRoles > 1) {
-                return currentUser.role().name();
-            }
-        }
-        return null;
+    private String sessionRole(Long userId) {
+        AuthenticatedUser user = AuthContextHolder.get();
+        return user != null && Objects.equals(userId, user.userId()) && user.role() != null
+                ? user.role().name() : "";
     }
 
     @Override
     @Transactional
     public NotificationResponse markAsRead(Long id, Long userId, Long schoolId) {
         Notification notification = notificationRepository.findByIdAndSchoolIdAndUserId(id, schoolId, userId)
+                .filter(n -> sessionRole(userId).equals(n.getTargetRole())
+                        && NotificationPolicy.allows(n.getTargetRole(), n.getNotificationType()))
                 .orElseThrow(() -> new ResourceNotFoundException("Notification not found with id: " + id));
 
         if (!Boolean.TRUE.equals(notification.getIsRead())) {
@@ -174,7 +162,10 @@ public class NotificationServiceImpl implements NotificationService {
     @Override
     @Transactional
     public int markAllAsRead(Long userId, Long schoolId) {
-        return notificationRepository.markAllAsRead(schoolId, userId, LocalDateTime.now());
+        String role = sessionRole(userId);
+        Set<NotificationType> types = NotificationPolicy.allowedTypes(role);
+        return types.isEmpty() ? 0
+                : notificationRepository.markAllVisibleAsRead(schoolId, userId, role, types, LocalDateTime.now());
     }
 
     @Override
@@ -183,13 +174,18 @@ public class NotificationServiceImpl implements NotificationService {
         if (ids == null || ids.isEmpty()) {
             return 0;
         }
-        return notificationRepository.markBatchAsRead(schoolId, userId, ids, LocalDateTime.now());
+        String role = sessionRole(userId);
+        Set<NotificationType> types = NotificationPolicy.allowedTypes(role);
+        return types.isEmpty() ? 0
+                : notificationRepository.markVisibleBatchAsRead(schoolId, userId, role, types, ids, LocalDateTime.now());
     }
 
     @Override
     @Transactional
     public void deleteNotification(Long id, Long userId, Long schoolId) {
         Notification notification = notificationRepository.findByIdAndSchoolIdAndUserId(id, schoolId, userId)
+                .filter(n -> sessionRole(userId).equals(n.getTargetRole())
+                        && NotificationPolicy.allows(n.getTargetRole(), n.getNotificationType()))
                 .orElseThrow(() -> new ResourceNotFoundException("Notification not found with id: " + id));
         notificationRepository.delete(notification);
     }
@@ -197,7 +193,9 @@ public class NotificationServiceImpl implements NotificationService {
     @Override
     @Transactional
     public int clearReadNotifications(Long userId, Long schoolId) {
-        return notificationRepository.deleteReadNotifications(schoolId, userId);
+        String role = sessionRole(userId);
+        Set<NotificationType> types = NotificationPolicy.allowedTypes(role);
+        return types.isEmpty() ? 0 : notificationRepository.deleteVisibleRead(schoolId, userId, role, types);
     }
 
     @Override
@@ -207,9 +205,14 @@ public class NotificationServiceImpl implements NotificationService {
             Long schoolId,
             AuthenticatedUser currentUser
     ) {
-        NotificationCategory resolvedCategory = request.category() != null
-                ? request.category()
-                : resolveCategoryFromType(request.notificationType());
+        if (!NotificationPolicy.allowsDispatch(request.targetRole(), request.notificationType())) {
+            throw new ForbiddenException("This notification type or recipient is outside the school notification policy.");
+        }
+        if (request.userId() != null && !userSchoolRoleRepository.existsByUserIdAndSchoolIdAndRoleAndStatusIgnoreCase(
+                request.userId(), schoolId, UserRole.valueOf(NotificationPolicy.normalizeRole(request.targetRole())), "ACTIVE")) {
+            throw new ForbiddenException("Choose an active recipient in this school and role.");
+        }
+        NotificationCategory resolvedCategory = resolveCategoryFromType(request.notificationType());
 
         NotificationPriority resolvedPriority = request.priority() != null
                 ? request.priority()
@@ -286,14 +289,15 @@ public class NotificationServiceImpl implements NotificationService {
             Long entityId,
             Map<String, Object> metadata
     ) {
-        if (schoolId == null || recipientUserId == null) {
+        if (schoolId == null || recipientUserId == null
+                || !NotificationPolicy.allowsDispatch(targetRole, notificationType)) {
             return null;
         }
         ActorContext actor = resolveActorContext(actorId, actorRole, actorName);
         Notification notification = Notification.builder()
                 .schoolId(schoolId)
                 .userId(recipientUserId)
-                .targetRole(targetRole != null ? targetRole.toUpperCase() : "GENERAL")
+                .targetRole(NotificationPolicy.normalizeRole(targetRole))
                 .title(title)
                 .message(message)
                 .notificationType(notificationType)
@@ -311,8 +315,7 @@ public class NotificationServiceImpl implements NotificationService {
                 .build();
 
         Notification saved = notificationRepository.save(notification);
-        fcmPushService.sendPushNotifications(List.of(saved));
-        pushSse(List.of(saved));
+        deliverAfterCommit(List.of(saved));
         log.info("Dispatched notification [{}] to user [{}] ({}) for school [{}]",
                 notificationType, recipientUserId, notification.getTargetRole(), schoolId);
         return saved;
@@ -337,20 +340,12 @@ public class NotificationServiceImpl implements NotificationService {
             Long entityId,
             Map<String, Object> metadata
     ) {
-        String roleStr = targetRole != null ? targetRole.toUpperCase().trim() : "ADMIN";
-        UserRole userRole;
-        try {
-            userRole = UserRole.valueOf(roleStr);
-        } catch (IllegalArgumentException e) {
-            userRole = UserRole.ADMIN;
+        if (!NotificationPolicy.allowsDispatch(targetRole, notificationType)) {
+            return List.of();
         }
-
+        String roleStr = NotificationPolicy.normalizeRole(targetRole);
         List<UserSchoolRole> activeSchoolRoles = userSchoolRoleRepository
-                .findBySchoolIdAndRoleAndStatusIgnoreCase(schoolId, userRole, "ACTIVE");
-
-        if (activeSchoolRoles.isEmpty() && userRole == UserRole.SUPER_ADMIN) {
-            activeSchoolRoles = userSchoolRoleRepository.findByRole(UserRole.SUPER_ADMIN);
-        }
+                .findBySchoolIdAndRoleAndStatusIgnoreCase(schoolId, UserRole.valueOf(roleStr), "ACTIVE");
 
         Set<Long> userIds = activeSchoolRoles.stream()
                 .filter(usr -> usr.getUser() != null && usr.getUser().getId() != null)
@@ -389,11 +384,21 @@ public class NotificationServiceImpl implements NotificationService {
                 .collect(Collectors.toList());
 
         List<Notification> saved = notificationRepository.saveAll(toSave);
-        fcmPushService.sendPushNotifications(saved);
-        pushSse(saved);
+        deliverAfterCommit(saved);
         log.info("Broadcasted notification [{}] to {} users in role [{}] for school [{}]",
                 notificationType, saved.size(), roleStr, schoolId);
         return saved;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void notifyScheduledFee(Long schoolId, Student student, NotificationType type, String title,
+            String message, Long feeDueId) {
+        if (type != NotificationType.FEE_DUE_REMINDER && type != NotificationType.FEE_OVERDUE_ALERT) {
+            throw new IllegalArgumentException("Expected a scheduled fee notification type.");
+        }
+        saveFamilyNotifications(schoolId, student, type, NotificationPriority.NORMAL,
+                title, message, title, message, "/app/student-fees", "FEE_DUE", feeDueId, Map.of());
     }
 
     @Override
@@ -412,23 +417,62 @@ public class NotificationServiceImpl implements NotificationService {
             Long entityId,
             Map<String, Object> metadata
     ) {
-        if (schoolId == null || student == null) {
+        try {
+            saveFamilyNotifications(schoolId, student, notificationType, priority, studentTitle, studentMessage,
+                    parentTitle, parentMessage, actionUrl, entityType, entityId, metadata);
+        } catch (RuntimeException ex) {
+            log.warn("Could not notify student and parents for {}", student == null ? null : student.getId(), ex);
+        }
+    }
+
+    private void saveFamilyNotifications(Long schoolId, Student student, NotificationType notificationType,
+            NotificationPriority priority, String studentTitle, String studentMessage, String parentTitle,
+            String parentMessage, String actionUrl, String entityType, Long entityId, Map<String, Object> metadata) {
+        if (schoolId == null || student == null || !NotificationPolicy.isFamilyType(notificationType)) {
             return;
         }
-        try {
-            ActorContext actor = resolveActorContext(null, null, null);
-            NotificationCategory category = resolveCategoryFromType(notificationType);
-            NotificationPriority prio = priority != null ? priority : NotificationPriority.NORMAL;
-            List<Notification> toSave = new ArrayList<>();
+        ActorContext actor = resolveActorContext(null, null, null);
+        NotificationCategory category = resolveCategoryFromType(notificationType);
+        NotificationPriority prio = priority != null ? priority : NotificationPriority.NORMAL;
+        List<Notification> toSave = new ArrayList<>();
+        Map<String, Object> studentMetadata = metadata == null ? new HashMap<>() : new HashMap<>(metadata);
+        if (student.getId() != null) {
+            studentMetadata.put("studentId", student.getId());
+        }
 
-            // 1. Notify Student if userId is linked
-            if (student.getUserId() != null && studentTitle != null && studentMessage != null) {
+        // 1. Notify Student if userId is linked
+        if (student.getUserId() != null && studentTitle != null && studentMessage != null) {
+            toSave.add(Notification.builder()
+                    .schoolId(schoolId)
+                    .userId(student.getUserId())
+                    .targetRole("STUDENT")
+                    .title(studentTitle)
+                    .message(studentMessage)
+                    .notificationType(notificationType)
+                    .category(category)
+                    .priority(prio)
+                    .isRead(false)
+                    .actorId(actor.actorId())
+                    .actorRole(actor.actorRole())
+                    .actorName(actor.actorName())
+                    .actionUrl(actionUrl)
+                    .actionType("NAVIGATE")
+                    .entityType(entityType)
+                    .entityId(entityId)
+                    .metadata(new HashMap<>(studentMetadata))
+                    .build());
+        }
+
+        // 2. Notify Parents linked to Student
+        if (parentTitle != null && parentMessage != null) {
+            Set<Long> parentUserIds = resolveParentUserIdsForStudent(student);
+            for (Long parentUserId : parentUserIds) {
                 toSave.add(Notification.builder()
                         .schoolId(schoolId)
-                        .userId(student.getUserId())
-                        .targetRole("STUDENT")
-                        .title(studentTitle)
-                        .message(studentMessage)
+                        .userId(parentUserId)
+                        .targetRole("PARENT")
+                        .title(parentTitle)
+                        .message(parentMessage)
                         .notificationType(notificationType)
                         .category(category)
                         .priority(prio)
@@ -440,43 +484,13 @@ public class NotificationServiceImpl implements NotificationService {
                         .actionType("NAVIGATE")
                         .entityType(entityType)
                         .entityId(entityId)
-                        .metadata(metadata != null ? new HashMap<>(metadata) : new HashMap<>())
+                        .metadata(new HashMap<>(studentMetadata))
                         .build());
             }
+        }
 
-            // 2. Notify Parents linked to Student
-            if (parentTitle != null && parentMessage != null) {
-                Set<Long> parentUserIds = resolveParentUserIdsForStudent(student);
-                for (Long parentUserId : parentUserIds) {
-                    toSave.add(Notification.builder()
-                            .schoolId(schoolId)
-                            .userId(parentUserId)
-                            .targetRole("PARENT")
-                            .title(parentTitle)
-                            .message(parentMessage)
-                            .notificationType(notificationType)
-                            .category(category)
-                            .priority(prio)
-                            .isRead(false)
-                            .actorId(actor.actorId())
-                            .actorRole(actor.actorRole())
-                            .actorName(actor.actorName())
-                            .actionUrl(actionUrl)
-                            .actionType("NAVIGATE")
-                            .entityType(entityType)
-                            .entityId(entityId)
-                            .metadata(metadata != null ? new HashMap<>(metadata) : new HashMap<>())
-                            .build());
-                }
-            }
-
-            if (!toSave.isEmpty()) {
-                List<Notification> saved = notificationRepository.saveAll(toSave);
-                fcmPushService.sendPushNotifications(saved);
-        pushSse(saved);
-            }
-        } catch (Exception e) {
-            log.warn("Failed to notify student/parents for studentId={}: {}", student.getId(), e.getMessage());
+        if (!toSave.isEmpty()) {
+            persistAndDeliver(toSave);
         }
     }
 
@@ -498,7 +512,7 @@ public class NotificationServiceImpl implements NotificationService {
             Long entityId,
             Map<String, Object> metadata
     ) {
-        if (schoolId == null || classId == null) {
+        if (schoolId == null || classId == null || !NotificationPolicy.isFamilyType(notificationType)) {
             return;
         }
         try {
@@ -514,37 +528,9 @@ public class NotificationServiceImpl implements NotificationService {
 
             if (includeStudents) {
                 Set<Long> studentUserIds = new LinkedHashSet<>();
-                List<Student> missingUserStudents = new ArrayList<>();
-                Set<String> admissionPhones = new LinkedHashSet<>();
-                for (Student s : students) {
-                    if (s.getUserId() != null) {
-                        studentUserIds.add(s.getUserId());
-                    } else if (s.getAdmissionNo() != null && !s.getAdmissionNo().isBlank()) {
-                        missingUserStudents.add(s);
-                        admissionPhones.add(s.getAdmissionNo().trim());
-                    }
-                }
-                if (!admissionPhones.isEmpty()) {
-                    Map<String, User> usersByPhone = new HashMap<>();
-                    for (User u : userRepository.findByPhoneIn(admissionPhones)) {
-                        if (u.getPhone() != null) {
-                            usersByPhone.put(u.getPhone().trim(), u);
-                        }
-                    }
-                    List<Student> toUpdate = new ArrayList<>();
-                    for (Student s : missingUserStudents) {
-                        User u = usersByPhone.get(s.getAdmissionNo().trim());
-                        if (u != null) {
-                            studentUserIds.add(u.getId());
-                            s.setUserId(u.getId());
-                            toUpdate.add(s);
-                        }
-                    }
-                    if (!toUpdate.isEmpty()) {
-                        try {
-                            studentRepository.saveAll(toUpdate);
-                        } catch (Exception ignored) {
-                        }
+                for (Student student : students) {
+                    if (student.getUserId() != null) {
+                        studentUserIds.add(student.getUserId());
                     }
                 }
                 for (Long uid : studentUserIds) {
@@ -565,42 +551,14 @@ public class NotificationServiceImpl implements NotificationService {
                         }
                     });
                 }
-                if (parentUserIds.isEmpty()) {
-                    Set<String> fallbackPhones = new LinkedHashSet<>();
-                    Set<String> fallbackEmails = new LinkedHashSet<>();
-                    for (Student s : students) {
-                        for (String phone : Arrays.asList(s.getGuardianPhone(), s.getFatherPhone(), s.getMotherPhone())) {
-                            if (phone != null && !phone.isBlank()) fallbackPhones.add(phone.trim());
-                        }
-                        for (String email : Arrays.asList(s.getGuardianEmail(), s.getFatherEmail(), s.getMotherEmail())) {
-                            if (email != null && !email.isBlank()) fallbackEmails.add(email.trim());
-                        }
-                    }
-                    if (!fallbackPhones.isEmpty()) {
-                        userRepository.findByPhoneIn(fallbackPhones).forEach(u -> parentUserIds.add(u.getId()));
-                    }
-                    if (!fallbackEmails.isEmpty()) {
-                        userRepository.findByEmailIn(fallbackEmails).forEach(u -> parentUserIds.add(u.getId()));
-                    }
-                }
                 for (Long pid : parentUserIds) {
                     toSave.add(buildNotification(schoolId, pid, "PARENT", notificationType, category, prio,
                             title, message, actor, actionUrl, entityType, entityId, metadata));
                 }
             }
 
-            if (includeTeachers) {
-                Set<Long> teacherUserIds = resolveClassTeacherUserIds(schoolId, classId, sectionId);
-                for (Long tid : teacherUserIds) {
-                    toSave.add(buildNotification(schoolId, tid, "TEACHER", notificationType, category, prio,
-                            title, message, actor, actionUrl, entityType, entityId, metadata));
-                }
-            }
-
             if (!toSave.isEmpty()) {
-                List<Notification> saved = notificationRepository.saveAll(toSave);
-                fcmPushService.sendPushNotifications(saved);
-        pushSse(saved);
+                persistAndDeliver(toSave);
             }
         } catch (Exception e) {
             log.warn("Failed to notify class/section classId={} sectionId={}: {}", classId, sectionId, e.getMessage());
@@ -621,13 +579,14 @@ public class NotificationServiceImpl implements NotificationService {
             Long entityId,
             Map<String, Object> metadata
     ) {
-        if (schoolId == null || student == null || student.getSchoolClass() == null) {
+        if (schoolId == null || student == null || student.getSchoolClass() == null
+                || notificationType != NotificationType.STUDENT_LEAVE_REQUESTED) {
             return;
         }
         try {
             Long classId = student.getSchoolClass().getId();
             Long sectionId = student.getSectionId();
-            Set<Long> teacherUserIds = resolveClassTeacherUserIds(schoolId, classId, sectionId);
+            Set<Long> teacherUserIds = resolveClassTeacherUserIds(schoolId, classId, sectionId, student.getAcademicYearId());
             if (teacherUserIds.isEmpty()) {
                 return;
             }
@@ -636,12 +595,12 @@ public class NotificationServiceImpl implements NotificationService {
             NotificationPriority prio = priority != null ? priority : NotificationPriority.NORMAL;
 
             List<Notification> toSave = teacherUserIds.stream()
-                    .map(tid -> buildNotification(schoolId, tid, "TEACHER", notificationType, category, prio,
-                            title, message, actor, actionUrl, entityType, entityId, metadata))
+                    .filter(uid -> authorizationService.hasPermission(schoolId, uid, "leave_management.student_leaves.edit"))
+                    .flatMap(uid -> resolveStaffRoles(schoolId, uid).stream()
+                            .map(role -> buildNotification(schoolId, uid, role, notificationType, category, prio,
+                                    title, message, actor, actionUrl, entityType, entityId, metadata)))
                     .toList();
-            List<Notification> saved = notificationRepository.saveAll(toSave);
-            fcmPushService.sendPushNotifications(saved);
-        pushSse(saved);
+            persistAndDeliver(toSave);
         } catch (Exception e) {
             log.warn("Failed to notify class teachers for studentId={}: {}", student.getId(), e.getMessage());
         }
@@ -661,71 +620,24 @@ public class NotificationServiceImpl implements NotificationService {
             Long entityId,
             Map<String, Object> metadata
     ) {
-        if (schoolId == null || staff == null || staff.getUserId() == null) {
+        if (schoolId == null || staff == null || staff.getUserId() == null
+                || notificationType != NotificationType.STAFF_ATTENDANCE_UPDATED) {
             return;
         }
-        try {
-            String resolvedRole = resolveStaffRole(schoolId, staff);
-            sendDirectNotification(
-                    schoolId,
-                    staff.getUserId(),
-                    resolvedRole,
-                    notificationType,
-                    resolveCategoryFromType(notificationType),
-                    priority != null ? priority : NotificationPriority.NORMAL,
-                    title,
-                    message,
-                    null,
-                    null,
-                    null,
-                    actionUrl,
-                    "NAVIGATE",
-                    entityType,
-                    entityId,
-                    metadata
-            );
-        } catch (Exception e) {
-            log.warn("Failed to notify staffId={}: {}", staff.getId(), e.getMessage());
-        }
+        ActorContext actor = resolveActorContext(null, null, null);
+        List<Notification> notifications = resolveStaffRoles(schoolId, staff.getUserId()).stream()
+                .map(role -> buildNotification(schoolId, staff.getUserId(), role, notificationType,
+                        NotificationCategory.ATTENDANCE, priority, title, message, actor,
+                        actionUrl, entityType, entityId, metadata))
+                .toList();
+        persistAndDeliver(notifications);
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void notifySchoolAdmins(
-            Long schoolId,
-            NotificationType notificationType,
-            NotificationPriority priority,
-            String title,
-            String message,
-            String actionUrl,
-            String entityType,
-            Long entityId,
-            Map<String, Object> metadata
-    ) {
-        if (schoolId == null) {
-            return;
-        }
-        try {
-            broadcastToRole(
-                    schoolId,
-                    "ADMIN",
-                    notificationType,
-                    resolveCategoryFromType(notificationType),
-                    priority != null ? priority : NotificationPriority.NORMAL,
-                    title,
-                    message,
-                    null,
-                    null,
-                    null,
-                    actionUrl,
-                    "NAVIGATE",
-                    entityType,
-                    entityId,
-                    metadata
-            );
-        } catch (Exception e) {
-            log.warn("Failed to broadcast notification [{}] to admins in schoolId={}: {}", notificationType, schoolId, e.getMessage());
-        }
+    public void notifySchoolAdmins(Long schoolId, NotificationType notificationType, NotificationPriority priority,
+            String title, String message, String actionUrl, String entityType, Long entityId,
+            Map<String, Object> metadata) {
+        // School administrators use the module work queues.
     }
 
     private Set<Long> resolveParentUserIdsForStudent(Student student) {
@@ -741,61 +653,69 @@ public class NotificationServiceImpl implements NotificationService {
                 parentUserIds.add(sp.getId().getParentUserId());
             }
         }
-        if (parentUserIds.isEmpty()) {
-            // Fallback lookup by guardian/father/mother phone or email (batched)
-            Set<String> phones = new LinkedHashSet<>();
-            for (String phone : Arrays.asList(student.getGuardianPhone(), student.getFatherPhone(), student.getMotherPhone())) {
-                if (phone != null && !phone.isBlank()) phones.add(phone.trim());
-            }
-            if (!phones.isEmpty()) {
-                userRepository.findByPhoneIn(phones).forEach(u -> parentUserIds.add(u.getId()));
-            }
-            Set<String> emails = new LinkedHashSet<>();
-            for (String email : Arrays.asList(student.getGuardianEmail(), student.getFatherEmail(), student.getMotherEmail())) {
-                if (email != null && !email.isBlank()) emails.add(email.trim());
-            }
-            if (!emails.isEmpty()) {
-                userRepository.findByEmailIn(emails).forEach(u -> parentUserIds.add(u.getId()));
-            }
-        }
         return parentUserIds;
     }
 
-    private Set<Long> resolveClassTeacherUserIds(Long schoolId, Long classId, Long sectionId) {
+    private Set<Long> resolveClassTeacherUserIds(Long schoolId, Long classId, Long sectionId, Long academicYearId) {
         Set<Long> teacherUserIds = new LinkedHashSet<>();
         if (schoolId == null || classId == null) {
             return teacherUserIds;
         }
         List<ClassTeacherAssignment> ctaList = classTeacherAssignmentRepository.findBySchoolIdAndStatus(schoolId, "ACTIVE");
         for (ClassTeacherAssignment cta : ctaList) {
-            if (cta.getSchoolClass() != null && classId.equals(cta.getSchoolClass().getId())) {
-                boolean sectionMatches = sectionId == null
-                        || cta.getSection() == null
+            if (cta.getSchoolClass() != null && classId.equals(cta.getSchoolClass().getId())
+                    && (academicYearId == null || (cta.getAcademicYear() != null
+                            && academicYearId.equals(cta.getAcademicYear().getId())))) {
+                boolean sectionMatches = cta.getSection() == null
                         || sectionId.equals(cta.getSection().getId());
                 if (sectionMatches && cta.getStaff() != null && cta.getStaff().getUserId() != null) {
                     teacherUserIds.add(cta.getStaff().getUserId());
                 }
             }
         }
+        LocalDateTime now = LocalDateTime.now();
+        for (UserAssignment assignment : userAssignmentRepository
+                .findBySchoolIdAndAssignmentTypeAndIsActiveTrue(schoolId, "class_teacher")) {
+            if (classId.equals(assignment.getClassId())
+                    && (academicYearId == null || academicYearId.equals(assignment.getAcademicSessionId()))
+                    && (assignment.getSectionId() == null || assignment.getSectionId().equals(sectionId))
+                    && (assignment.getEffectiveFrom() == null || !assignment.getEffectiveFrom().isAfter(now))
+                    && (assignment.getEffectiveTo() == null || !assignment.getEffectiveTo().isBefore(now))
+                    && assignment.getUser() != null) {
+                teacherUserIds.add(assignment.getUser().getId());
+            }
+        }
         return teacherUserIds;
     }
 
-    private String resolveStaffRole(Long schoolId, Staff staff) {
-        if (staff.getUserId() != null) {
-            List<UserSchoolRole> roles = userSchoolRoleRepository.findByUserIdAndSchoolId(staff.getUserId(), schoolId);
-            for (UserSchoolRole usr : roles) {
-                if ("ACTIVE".equalsIgnoreCase(usr.getStatus()) && usr.getRole() != null) {
-                    return usr.getRole().name();
-                }
-            }
+    private Set<String> resolveStaffRoles(Long schoolId, Long userId) {
+        var mappings = userRoleMappingRepository.findBySchoolIdAndUserIdAndIsActiveTrue(schoolId, userId);
+        if (!mappings.isEmpty()) {
+            return mappings.stream().map(mapping -> mapping.getRole())
+                    .filter(role -> role != null && role.isActive() && role.getArchetype() == RoleArchetype.STAFF)
+                    .map(role -> role.getId().toLowerCase(Locale.ROOT).contains("teacher")
+                            || "teacher".equalsIgnoreCase(role.getName()) ? "TEACHER" : "STAFF")
+                    .collect(Collectors.toSet());
         }
-        if (staff.getDepartment() != null && staff.getDepartment().toLowerCase().contains("teach")) {
-            return "TEACHER";
+        return userSchoolRoleRepository.findByUserIdAndSchoolId(userId, schoolId).stream()
+                .filter(role -> "ACTIVE".equalsIgnoreCase(role.getStatus()))
+                .map(role -> role.getRole())
+                .filter(role -> role == UserRole.TEACHER || role == UserRole.STAFF)
+                .map(UserRole::name)
+                .collect(Collectors.toSet());
+    }
+
+    private void persistAndDeliver(List<Notification> notifications) {
+        if (!notifications.isEmpty()) {
+            deliverAfterCommit(notificationRepository.saveAll(notifications));
         }
-        if (staff.getDesignation() != null && staff.getDesignation().toLowerCase().contains("teach")) {
-            return "TEACHER";
-        }
-        return "TEACHER";
+    }
+
+    private void deliverAfterCommit(List<Notification> saved) {
+        NotificationDelivery.afterCommit(() -> {
+            fcmPushService.sendPushNotifications(saved);
+            pushSse(saved);
+        });
     }
 
     private Notification buildNotification(
@@ -863,7 +783,7 @@ public class NotificationServiceImpl implements NotificationService {
             case HOMEWORK_ASSIGNED, HOMEWORK_SUBMITTED, HOMEWORK_GRADED,
                  EXAM_SCHEDULE_PUBLISHED, EXAM_ADMIT_CARD_READY, EXAM_RESULT_PUBLISHED,
                  EXAM_MARKS_ENTERED, TEACHER_REMARK_ADDED -> NotificationCategory.ACADEMIC;
-            case ATTENDANCE_PRESENT, ATTENDANCE_ABSENT, ATTENDANCE_LATE, ATTENDANCE_LOW_WARNING -> NotificationCategory.ATTENDANCE;
+            case STAFF_ATTENDANCE_UPDATED, ATTENDANCE_PRESENT, ATTENDANCE_ABSENT, ATTENDANCE_LATE, ATTENDANCE_LOW_WARNING -> NotificationCategory.ATTENDANCE;
             case LEAVE_REQUESTED, LEAVE_STATUS_UPDATED,
                  STUDENT_LEAVE_REQUESTED, STUDENT_LEAVE_STATUS_UPDATED -> NotificationCategory.LEAVES;
             case FEE_INVOICE_GENERATED, FEE_DUE_REMINDER, FEE_PAYMENT_SUCCESS,

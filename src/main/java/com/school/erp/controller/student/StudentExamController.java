@@ -5,7 +5,9 @@ import com.school.erp.api.PaginationMeta;
 import com.school.erp.dto.exam.ExamScheduleResponse;
 import com.school.erp.dto.exam.AdmitCardPreviewResponse;
 import com.school.erp.dto.exam.StudentReportCardResponse;
+import com.school.erp.dto.exam.StudentExamAttendanceItemResponse;
 import com.school.erp.entity.auth.UserRole;
+import com.school.erp.entity.exam.ExamAttendance;
 import com.school.erp.entity.student.Student;
 import com.school.erp.entity.student.StudentParent;
 import com.school.erp.exception.ResourceNotFoundException;
@@ -22,6 +24,7 @@ import com.school.erp.dto.exam.EligibleTermExamsResponse;
 import com.school.erp.entity.exam.ExamSetup;
 import com.school.erp.entity.exam.ExamTerm;
 import com.school.erp.repository.exam.ExamApplicabilityRepository;
+import com.school.erp.repository.exam.ExamAttendanceRepository;
 import com.school.erp.repository.exam.ExamScheduleRepository;
 import com.school.erp.repository.exam.ExamSetupRepository;
 import com.school.erp.repository.exam.ExamTermRepository;
@@ -52,6 +55,7 @@ public class StudentExamController {
     private final ExamTermRepository examTermRepository;
     private final ExamSetupRepository examSetupRepository;
     private final ExamApplicabilityRepository examApplicabilityRepository;
+    private final ExamAttendanceRepository examAttendanceRepository;
     private final ExamScheduleRepository examScheduleRepository;
     private final ExamPdfService examPdfService;
 
@@ -136,16 +140,22 @@ public class StudentExamController {
                 ? examSetupId
                 : examAdmitCardService.resolveDefaultExamSetupId(schoolId, student);
 
+        boolean feesPaid = examAdmitCardService.isStudentFeesPaidForExam(schoolId, student.getId(), resolvedExamSetupId);
+        if (feesPaid) {
+            examAdmitCardService.autoGenerateForStudentIfFeesPaid(schoolId, student.getId());
+        }
+
         AdmitCardPreviewResponse preview = examAdmitCardService.getPreview(schoolId, resolvedExamSetupId, student.getId());
-        boolean issued = "GENERATED".equals(preview.getStatus()) || "RELEASED".equals(preview.getStatus());
+        boolean issued = feesPaid && ("GENERATED".equals(preview.getStatus()) || "RELEASED".equals(preview.getStatus()));
         if (!issued) {
+            preview.setStatus("PENDING");
             preview.setCardNumber(null);
             preview.setSchedule(List.of());
         }
         return ResponseEntity.ok(ApiResponse.success(
                 preview,
                 issued ? "Admit card retrieved successfully"
-                        : "Admit card is not generated yet for this examination"));
+                        : "Admit card will be automatically available once fees due before the exam date are paid"));
     }
 
     @GetMapping("/eligible-exams")
@@ -153,6 +163,7 @@ public class StudentExamController {
             "student.exams.timetable.view",
             "exams_results.student_exams.view_timetable",
             "student.exams.admit_card.view",
+            "student.exams.attendance.view",
             "student.exams.results.view",
             "exams_results.exam_schedule_student.view"
     })
@@ -174,22 +185,15 @@ public class StudentExamController {
             List<EligibleTermExamsResponse.EligibleExamOption> eligibleExams = new ArrayList<>();
 
             for (ExamSetup setup : setups) {
-                boolean isEligible = true;
+                boolean isEligible = false;
 
                 if (classId != null) {
-                    int applicabilityCount = examApplicabilityRepository.countBySchoolIdAndExamSetupId(schoolId, setup.getId());
-                    if (applicabilityCount > 0) {
-                        isEligible = examApplicabilityRepository.findBySchoolIdAndExamSetupId(schoolId, setup.getId()).stream()
+                    List<com.school.erp.entity.exam.ExamApplicability> applicabilities =
+                            examApplicabilityRepository.findBySchoolIdAndExamSetupId(schoolId, setup.getId());
+                    if (!applicabilities.isEmpty()) {
+                        isEligible = applicabilities.stream()
                                 .anyMatch(app -> app.getSchoolClass().getId().equals(classId)
                                         && (app.getSection() == null || app.getSection().getId().equals(sectionId)));
-                    } else {
-                        boolean hasClassSchedule = !examScheduleRepository
-                                .findBySchoolIdAndExamSetupIdAndSchoolClassIdOrderByExamDateAscStartTimeAsc(schoolId, setup.getId(), classId)
-                                .isEmpty();
-                        long totalSchedules = examSetupRepository.countSchedulesByExamSetupId(setup.getId());
-                        if (totalSchedules > 0 && !hasClassSchedule) {
-                            isEligible = false;
-                        }
                     }
                 }
 
@@ -210,17 +214,65 @@ public class StudentExamController {
                     && !java.time.LocalDate.now().isBefore(term.getStartDate())
                     && !java.time.LocalDate.now().isAfter(term.getEndDate()));
 
-            result.add(EligibleTermExamsResponse.builder()
-                    .termId(term.getId())
-                    .termName(term.getName())
-                    .startDate(term.getStartDate())
-                    .endDate(term.getEndDate())
-                    .isCurrent(isCurrent)
-                    .exams(eligibleExams)
-                    .build());
+            if (!eligibleExams.isEmpty()) {
+                result.add(EligibleTermExamsResponse.builder()
+                        .termId(term.getId())
+                        .termName(term.getName())
+                        .startDate(term.getStartDate())
+                        .endDate(term.getEndDate())
+                        .isCurrent(isCurrent)
+                        .exams(eligibleExams)
+                        .build());
+            }
         }
 
         return ResponseEntity.ok(ApiResponse.success(result, "Eligible terms and examinations retrieved successfully"));
+    }
+
+    @GetMapping("/attendance")
+    @PermissionRequired({
+            "student.exams.attendance.view",
+            "student.exams.timetable.view",
+            "exams_results.exam_attendance.view"
+    })
+    public ResponseEntity<ApiResponse<List<StudentExamAttendanceItemResponse>>> getExamAttendance(
+            @RequestParam(required = false) Long studentId,
+            @RequestParam(required = false) Long termId,
+            @RequestParam(required = false) Long examSetupId) {
+
+        AuthenticatedUser currentUser = authContextService.requireCurrentUser();
+        Student student = resolveTargetStudent(currentUser, studentId);
+        Long schoolId = student.getSchool() != null
+                ? student.getSchool().getId()
+                : authContextService.resolveSchoolId(null);
+
+        List<ExamAttendance> records = examAttendanceRepository.findStudentExamAttendance(
+                schoolId, student.getId(), termId, examSetupId);
+
+        List<StudentExamAttendanceItemResponse> items = records.stream()
+                .map(a -> StudentExamAttendanceItemResponse.builder()
+                        .id(a.getId())
+                        .studentId(student.getId())
+                        .termId(a.getTerm() != null ? a.getTerm().getId() : null)
+                        .termName(a.getTerm() != null ? a.getTerm().getName() : null)
+                        .examSetupId(a.getExamSetup() != null ? a.getExamSetup().getId() : null)
+                        .examName(a.getExamSetup() != null ? a.getExamSetup().getName() : null)
+                        .examScheduleId(a.getExamSchedule() != null ? a.getExamSchedule().getId() : null)
+                        .subjectName(a.getExamSchedule() != null && a.getExamSchedule().getSubject() != null
+                                ? a.getExamSchedule().getSubject().getName() : null)
+                        .subjectCode(a.getExamSchedule() != null && a.getExamSchedule().getSubject() != null
+                                ? a.getExamSchedule().getSubject().getCode() : null)
+                        .examDate(a.getExamSchedule() != null ? a.getExamSchedule().getExamDate() : null)
+                        .startTime(a.getExamSchedule() != null ? a.getExamSchedule().getStartTime() : null)
+                        .endTime(a.getExamSchedule() != null ? a.getExamSchedule().getEndTime() : null)
+                        .roomNumber(a.getRoomNumber())
+                        .seatAssignment(a.getSeatAssignment())
+                        .attendanceStatus(a.getAttendanceStatus())
+                        .remarks(a.getRemarks())
+                        .build())
+                .toList();
+
+        return ResponseEntity.ok(ApiResponse.success(items, "Exam attendance retrieved successfully"));
     }
 
     @GetMapping("/results")
@@ -248,6 +300,9 @@ public class StudentExamController {
         Long schoolId = student.getSchool().getId();
         Long examId = examSetupId != null ? examSetupId
                 : examAdmitCardService.resolveDefaultExamSetupId(schoolId, student);
+        if (!examAdmitCardService.isStudentFeesPaidForExam(schoolId, student.getId(), examId)) {
+            throw new ResourceNotFoundException("Admit card is unavailable while fees due on or before the exam date remain unpaid");
+        }
         AdmitCardPreviewResponse card = examAdmitCardService.getPreview(schoolId, examId, student.getId());
         if (!"GENERATED".equals(card.getStatus()) && !"RELEASED".equals(card.getStatus())) {
             throw new ResourceNotFoundException("Admit card has not been generated");

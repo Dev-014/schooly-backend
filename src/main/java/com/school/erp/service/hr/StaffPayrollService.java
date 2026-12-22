@@ -46,6 +46,9 @@ public class StaffPayrollService {
     @Autowired(required = false)
     private NotificationService notificationService;
 
+    @Autowired(required = false)
+    private SchoolHolidayService schoolHolidayService;
+
     @Transactional
     public StaffPayrollDTO runPayroll(Long schoolId, StaffPayrollRequest request) {
         School school = schoolRepository.findById(schoolId)
@@ -153,11 +156,19 @@ public class StaffPayrollService {
 
         BigDecimal grossEarnings = basic.add(hra).add(da).add(ta).add(special);
 
-        // Integrate Attendance (Absent & Half-day)
+        // Paid school holidays are auto-applied and never deducted from salary
+        java.util.Set<LocalDate> paidHolidayDates = schoolHolidayService != null
+                ? schoolHolidayService.getPaidHolidayDatesInRange(school.getId(), start, end)
+                : java.util.Set.of();
+
+        // Integrate Attendance (Absent & Half-day, skipping paid school holidays)
         List<StaffAttendance> attRecords = staffAttendanceRepository.findByStaffIdAndAttendanceDateBetween(staff.getId(), start, end);
         BigDecimal absentDays = BigDecimal.ZERO;
         java.util.Set<LocalDate> absentDates = new java.util.HashSet<>();
         for (StaffAttendance att : attRecords) {
+            if (att.getAttendanceDate() != null && paidHolidayDates.contains(att.getAttendanceDate())) {
+                continue;
+            }
             if ("ABSENT".equalsIgnoreCase(att.getStatus())) {
                 absentDays = absentDays.add(BigDecimal.ONE);
                 if (att.getAttendanceDate() != null) absentDates.add(att.getAttendanceDate());
@@ -167,7 +178,12 @@ public class StaffPayrollService {
             }
         }
 
-        // Integrate Approved Unpaid Leaves within the month (preserving half-days & excess-unpaid days, avoiding double-count with ABSENT)
+        // Skip paid holiday dates from unpaid leave deduction as well
+        java.util.Set<LocalDate> skipDates = new java.util.HashSet<>(absentDates);
+        skipDates.addAll(paidHolidayDates);
+
+        // Integrate Approved Unpaid Leaves within the month (paid days applied chronologically first,
+        // preserving half-days & excess-unpaid days across month boundaries, avoiding double-count with ABSENT/Holidays)
         BigDecimal unpaidLeaveDays = BigDecimal.ZERO;
         for (StaffLeave lv : schoolLeaves) {
             if (lv.getStaff() == null || !lv.getStaff().getId().equals(staff.getId())) continue;
@@ -175,28 +191,7 @@ public class StaffPayrollService {
             SchoolLeaveType lt = leaveTypeMap.get(lv.getLeaveTypeId());
             boolean isUnpaid = Boolean.TRUE.equals(lv.getIsUnpaid()) || (lt != null && Boolean.FALSE.equals(lt.getIsPaid()));
             if (!isUnpaid || lv.getStartDate() == null || lv.getEndDate() == null) continue;
-            LocalDate ovStart = lv.getStartDate().isBefore(start) ? start : lv.getStartDate();
-            LocalDate ovEnd = lv.getEndDate().isAfter(end) ? end : lv.getEndDate();
-            if (!ovEnd.isBefore(ovStart)) {
-                boolean isHalfDay = lv.getDayType() != null && lv.getDayType().toUpperCase().contains("HALF")
-                        && lv.getStartDate().equals(lv.getEndDate());
-                if (isHalfDay) {
-                    if (!absentDates.contains(ovStart)) {
-                        unpaidLeaveDays = unpaidLeaveDays.add(new BigDecimal("0.5"));
-                    }
-                } else if (lv.getUnpaidDays() != null && lv.getUnpaidDays().compareTo(BigDecimal.ZERO) > 0
-                        && !lv.getStartDate().isBefore(start) && !lv.getEndDate().isAfter(end)) {
-                    unpaidLeaveDays = unpaidLeaveDays.add(lv.getUnpaidDays());
-                } else {
-                    long nonAbsentOverlap = 0;
-                    for (LocalDate d = ovStart; !d.isAfter(ovEnd); d = d.plusDays(1)) {
-                        if (!absentDates.contains(d)) {
-                            nonAbsentOverlap++;
-                        }
-                    }
-                    unpaidLeaveDays = unpaidLeaveDays.add(BigDecimal.valueOf(nonAbsentOverlap));
-                }
-            }
+            unpaidLeaveDays = unpaidLeaveDays.add(computeUnpaidLeaveDaysInMonth(lv, start, end, skipDates));
         }
 
         BigDecimal totalDeductibleDays = absentDays.add(unpaidLeaveDays).min(BigDecimal.valueOf(workingDays));
@@ -578,7 +573,7 @@ public class StaffPayrollService {
 
     @Transactional(readOnly = true)
     public List<StaffPayrollDTO> getAllPayrolls(Long schoolId) {
-        return staffPayrollRepository.findBySchoolId(schoolId)
+        return staffPayrollRepository.findBySchoolIdOrderByIdAsc(schoolId)
                 .stream()
                 .map(this::mapToDTO)
                 .collect(Collectors.toList());
@@ -838,5 +833,68 @@ public class StaffPayrollService {
                 .status(advance.getStatus())
                 .recoveredAmount(advance.getRecoveredAmount())
                 .build();
+    }
+
+    /**
+     * Computes the exact unpaid leave days falling inside [monthStart, monthEnd] for an approved
+     * leave record. Paid days covered by balance are allocated chronologically from startDate first,
+     * so multi-month leaves (e.g. Nov 29 -> Dec 2 with 2 paid + 2 unpaid days) never over-deduct
+     * across month boundaries. Days already marked ABSENT are skipped to prevent double deduction.
+     */
+    static BigDecimal computeUnpaidLeaveDaysInMonth(
+            StaffLeave lv,
+            LocalDate monthStart,
+            LocalDate monthEnd,
+            java.util.Set<LocalDate> absentDates
+    ) {
+        if (lv == null || lv.getStartDate() == null || lv.getEndDate() == null) {
+            return BigDecimal.ZERO;
+        }
+        LocalDate ovStart = lv.getStartDate().isBefore(monthStart) ? monthStart : lv.getStartDate();
+        LocalDate ovEnd = lv.getEndDate().isAfter(monthEnd) ? monthEnd : lv.getEndDate();
+        if (ovEnd.isBefore(ovStart)) {
+            return BigDecimal.ZERO;
+        }
+
+        boolean isHalfDay = lv.getDayType() != null
+                && lv.getDayType().toUpperCase().contains("HALF")
+                && lv.getStartDate().equals(lv.getEndDate());
+        if (isHalfDay) {
+            return (absentDates != null && absentDates.contains(ovStart))
+                    ? BigDecimal.ZERO
+                    : new BigDecimal("0.5");
+        }
+
+        long calendarDays = java.time.temporal.ChronoUnit.DAYS.between(lv.getStartDate(), lv.getEndDate()) + 1;
+        BigDecimal totalDays = (lv.getNumberOfDays() != null && lv.getNumberOfDays().compareTo(BigDecimal.ZERO) > 0)
+                ? lv.getNumberOfDays()
+                : BigDecimal.valueOf(calendarDays);
+
+        BigDecimal unpaidDays = (lv.getUnpaidDays() != null && lv.getUnpaidDays().compareTo(BigDecimal.ZERO) >= 0)
+                ? lv.getUnpaidDays().min(totalDays)
+                : totalDays;
+
+        BigDecimal paidDays = totalDays.subtract(unpaidDays).max(BigDecimal.ZERO);
+        long paidWholeDays = paidDays.longValue();
+        BigDecimal paidFraction = paidDays.subtract(BigDecimal.valueOf(paidWholeDays));
+
+        LocalDate unpaidStartDate = lv.getStartDate().plusDays(paidWholeDays);
+        LocalDate loopStart = unpaidStartDate.isAfter(ovStart) ? unpaidStartDate : ovStart;
+        if (ovEnd.isBefore(loopStart)) {
+            return BigDecimal.ZERO;
+        }
+
+        BigDecimal result = BigDecimal.ZERO;
+        for (LocalDate d = loopStart; !d.isAfter(ovEnd); d = d.plusDays(1)) {
+            if (absentDates != null && absentDates.contains(d)) {
+                continue;
+            }
+            if (d.equals(unpaidStartDate) && paidFraction.compareTo(BigDecimal.ZERO) > 0) {
+                result = result.add(BigDecimal.ONE.subtract(paidFraction));
+            } else {
+                result = result.add(BigDecimal.ONE);
+            }
+        }
+        return result;
     }
 }

@@ -127,7 +127,7 @@ public class FcmPushService {
         entity.setSchoolId(schoolId);
         entity.setTargetRole(normalizedRole);
         entity.setPlatform(normalizedPlatform);
-        entity.setActive(true);
+        entity.setActive(!NotificationPolicy.allowedTypes(normalizedRole).isEmpty());
         entity.setLastSeenAt(LocalDateTime.now());
         return deviceTokenRepository.save(entity);
     }
@@ -148,7 +148,8 @@ public class FcmPushService {
         }
 
         Map<Long, List<Notification>> bySchool = notifications.stream()
-                .filter(n -> n != null && n.getSchoolId() != null && n.getUserId() != null)
+                .filter(n -> n != null && n.getSchoolId() != null && n.getUserId() != null
+                        && NotificationPolicy.allows(n.getTargetRole(), n.getNotificationType()))
                 .collect(Collectors.groupingBy(Notification::getSchoolId));
 
         for (Map.Entry<Long, List<Notification>> entry : bySchool.entrySet()) {
@@ -173,7 +174,9 @@ public class FcmPushService {
                     continue;
                 }
                 for (NotificationDeviceToken deviceToken : userTokens) {
-                    sendSinglePush(notification, deviceToken);
+                    if (notification.getTargetRole().equals(NotificationPolicy.normalizeRole(deviceToken.getTargetRole()))) {
+                        sendSinglePush(notification, deviceToken);
+                    }
                 }
             }
         }
@@ -211,6 +214,11 @@ public class FcmPushService {
         if (notification.getActionType() != null) data.put("actionType", notification.getActionType());
         if (notification.getEntityType() != null) data.put("entityType", notification.getEntityType());
         if (notification.getEntityId() != null) data.put("entityId", notification.getEntityId().toString());
+
+        if ("PARENT".equals(notification.getTargetRole()) && notification.getMetadata() != null
+                && notification.getMetadata().get("studentId") != null) {
+            data.put("studentId", notification.getMetadata().get("studentId").toString());
+        }
 
         AndroidConfig androidConfig = AndroidConfig.builder()
                 .setPriority(AndroidConfig.Priority.HIGH)

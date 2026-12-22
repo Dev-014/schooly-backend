@@ -118,6 +118,12 @@ public class StaffLeaveService {
             throw new IllegalArgumentException("Selected leave type is currently inactive.");
         }
 
+        String cleanTypeName = leaveType.getName() != null ? leaveType.getName().trim().toLowerCase() : "";
+        if (cleanTypeName.equals("holiday") || cleanTypeName.equals("holidays")
+                || cleanTypeName.equals("public holiday") || cleanTypeName.equals("public holidays")) {
+            throw new IllegalArgumentException("Holidays are automatically paid and cannot be applied as leave.");
+        }
+
         String dayType = request.getDayType() != null && !request.getDayType().isBlank() ? request.getDayType() : "FULL_DAY";
         BigDecimal days = calculateWorkingLeaveDays(request.getStartDate(), request.getEndDate(), dayType);
 
@@ -508,6 +514,12 @@ public class StaffLeaveService {
     @Transactional(readOnly = true)
     public List<SchoolLeaveTypeDTO> getLeaveTypes(Long schoolId) {
         return leaveTypeRepository.findBySchoolId(schoolId).stream()
+                .filter(lt -> lt.getStatus() == null || !"INACTIVE".equalsIgnoreCase(lt.getStatus()))
+                .filter(lt -> {
+                    String n = lt.getName() != null ? lt.getName().trim().toLowerCase() : "";
+                    return !n.equals("holiday") && !n.equals("holidays")
+                            && !n.equals("public holiday") && !n.equals("public holidays");
+                })
                 .map(this::mapLeaveTypeToDTO)
                 .collect(Collectors.toList());
     }

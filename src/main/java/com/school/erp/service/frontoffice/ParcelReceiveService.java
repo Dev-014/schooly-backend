@@ -109,18 +109,7 @@ public class ParcelReceiveService {
                         metadata
                 );
             }
-            notificationService.notifySchoolAdmins(
-                    schoolId,
-                    NotificationType.PARCEL_RECEIVED,
-                    NotificationPriority.LOW,
-                    "Parcel Logged: " + saved.getRecipientName(),
-                    "Parcel from " + saved.getSenderName() + " addressed to " + saved.getRecipientName() + " received at front desk.",
-                    "/front-office/parcels",
-                    "View Parcel",
-                    "PARCEL_RECEIVE",
-                    String.valueOf(saved.getId()),
-                    metadata
-            );
+            // Per product requirement (New Bugs R229): do not flood admins with parcel alerts.
         }
 
         return mapToResponse(saved);
@@ -139,24 +128,7 @@ public class ParcelReceiveService {
 
         ParcelReceive updated = parcelReceiveRepository.save(parcel);
 
-        if (notificationService != null) {
-            notificationService.notifySchoolAdmins(
-                    schoolId,
-                    NotificationType.PARCEL_COLLECTED,
-                    NotificationPriority.LOW,
-                    "Parcel Collected: " + updated.getRecipientName(),
-                    "Parcel from " + updated.getSenderName() + " for " + updated.getRecipientName() + " was collected by " + updated.getCollectedBy() + ".",
-                    "/front-office/parcels",
-                    "View Parcel",
-                    "PARCEL_RECEIVE",
-                    String.valueOf(updated.getId()),
-                    Map.of(
-                            "parcelId", updated.getId(),
-                            "recipientName", updated.getRecipientName(),
-                            "collectedBy", updated.getCollectedBy()
-                    )
-            );
-        }
+        // Per product requirement (New Bugs R229): do not flood admins with parcel collection alerts.
 
         return mapToResponse(updated);
     }

@@ -77,6 +77,17 @@ public class AdminHrAttendanceController {
         return ResponseEntity.ok(attendanceService.getAttendanceByDate(effectiveSchoolId, date));
     }
 
+    @GetMapping("/my")
+    @PermissionRequired({"staff_hr.my_attendance.view", "staff_hr.staff_attendance.view"})
+    public ResponseEntity<com.school.erp.dto.hr.StaffMonthlyAttendanceBreakdownDTO> getMyMonthlyAttendance(
+            @PathVariable(value = "schoolId", required = false) Long pathSchoolId,
+            @RequestParam(value = "schoolId", required = false) Long paramSchoolId,
+            @RequestParam(required = false) Integer year,
+            @RequestParam(required = false) Integer month) {
+        Long effectiveSchoolId = pathSchoolId != null ? pathSchoolId : paramSchoolId;
+        return ResponseEntity.ok(attendanceService.getMyMonthlyAttendance(effectiveSchoolId, year, month));
+    }
+
     @GetMapping("/staff/{staffId}")
     @PermissionRequired("staff_hr.staff_attendance.view")
     public ResponseEntity<com.school.erp.dto.hr.StaffMonthlyAttendanceBreakdownDTO> getStaffMonthlyAttendance(

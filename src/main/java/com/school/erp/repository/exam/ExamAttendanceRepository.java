@@ -75,6 +75,22 @@ public interface ExamAttendanceRepository extends JpaRepository<ExamAttendance, 
     }
 
     @Query("SELECT a FROM ExamAttendance a " +
+           "JOIN FETCH a.term t " +
+           "LEFT JOIN FETCH a.examSetup setup " +
+           "LEFT JOIN FETCH a.examSchedule sch " +
+           "LEFT JOIN FETCH sch.subject sub " +
+           "WHERE a.school.id = :schoolId " +
+           "AND a.student.id = :studentId " +
+           "AND (:termId IS NULL OR a.term.id = :termId) " +
+           "AND (:examSetupId IS NULL OR a.examSetup.id = :examSetupId) " +
+           "ORDER BY COALESCE(sch.examDate, CURRENT_DATE) DESC, a.id DESC")
+    List<ExamAttendance> findStudentExamAttendance(
+            @Param("schoolId") Long schoolId,
+            @Param("studentId") Long studentId,
+            @Param("termId") Long termId,
+            @Param("examSetupId") Long examSetupId);
+
+    @Query("SELECT a FROM ExamAttendance a " +
            "WHERE a.school.id = :schoolId " +
            "AND a.term.id = :termId " +
            "AND a.student.id IN :studentIds")
