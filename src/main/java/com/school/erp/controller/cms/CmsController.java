@@ -4,10 +4,13 @@ import com.school.erp.api.ApiResponse;
 import com.school.erp.dto.cms.*;
 import com.school.erp.security.PermissionRequired;
 import com.school.erp.service.cms.CmsService;
+import com.school.erp.service.cms.NoticeBoardSseService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 
@@ -18,6 +21,7 @@ import java.util.List;
 public class CmsController {
 
     private final CmsService cmsService;
+    private final NoticeBoardSseService noticeBoardSseService;
 
     // ─────────────────────────────────────────────────────────────────────────────
     // 1. EVENTS
@@ -433,6 +437,56 @@ public class CmsController {
                 cmsService.updateSettings(schoolId, dto),
                 "CMS Settings updated successfully"
         ));
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // 10. DIGITAL NOTICE BOARD (ZERO-POLLING SSE PUSH)
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    @GetMapping("/notice-board/config")
+    public ResponseEntity<ApiResponse<NoticeBoardConfigDto>> getNoticeBoardConfig(
+            @RequestParam(required = false) Long schoolId) {
+        return ResponseEntity.ok(ApiResponse.success(
+                cmsService.getNoticeBoardConfig(schoolId),
+                "Digital Notice Board configuration retrieved successfully"
+        ));
+    }
+
+    @PutMapping("/notice-board/config")
+    @PermissionRequired("front_cms.setting.edit")
+    public ResponseEntity<ApiResponse<NoticeBoardConfigDto>> updateNoticeBoardConfig(
+            @RequestParam(required = false) Long schoolId,
+            @Valid @RequestBody NoticeBoardConfigDto dto) {
+        return ResponseEntity.ok(ApiResponse.success(
+                cmsService.updateNoticeBoardConfig(schoolId, dto),
+                "Digital Notice Board configuration saved successfully"
+        ));
+    }
+
+    @PostMapping("/notice-board/config")
+    @PermissionRequired("front_cms.setting.edit")
+    public ResponseEntity<ApiResponse<NoticeBoardConfigDto>> updateNoticeBoardConfigPost(
+            @RequestParam(required = false) Long schoolId,
+            @Valid @RequestBody NoticeBoardConfigDto dto) {
+        return ResponseEntity.ok(ApiResponse.success(
+                cmsService.updateNoticeBoardConfig(schoolId, dto),
+                "Digital Notice Board configuration saved successfully"
+        ));
+    }
+
+    @GetMapping("/public/notice-board/{code}")
+    public ResponseEntity<ApiResponse<NoticeBoardSnapshotDto>> getPublicNoticeBoardSnapshot(
+            @PathVariable String code) {
+        return ResponseEntity.ok(ApiResponse.success(
+                cmsService.getPublicNoticeBoardSnapshot(code),
+                "Digital Notice Board loaded successfully"
+        ));
+    }
+
+    @GetMapping(value = "/public/notice-board/{code}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter streamNoticeBoard(@PathVariable String code) {
+        Long schoolId = cmsService.resolveActiveNoticeBoardSchoolId(code);
+        return noticeBoardSseService.subscribe(schoolId);
     }
 }
 

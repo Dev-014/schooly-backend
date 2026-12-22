@@ -41,6 +41,7 @@ class CmsServiceSyncTest {
     @Mock CmsSettingRepository settingRepository;
     @Mock SchoolRepository schoolRepository;
     @Spy ObjectMapper objectMapper = new ObjectMapper();
+    @Mock com.school.erp.service.cms.NoticeBoardSseService noticeBoardSseService;
     @InjectMocks CmsService service;
 
     @AfterEach

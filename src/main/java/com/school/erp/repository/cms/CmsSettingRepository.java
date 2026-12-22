@@ -14,4 +14,6 @@ public interface CmsSettingRepository extends JpaRepository<CmsSetting, Long> {
     Optional<CmsSetting> findFirstBySchoolIdIsNullOrderByIdAsc();
 
     Optional<CmsSetting> findFirstByOrderByIdAsc();
+
+    Optional<CmsSetting> findFirstByNoticeBoardCode(String noticeBoardCode);
 }

@@ -38,8 +38,20 @@ public class CmsService {
     private final CmsSettingRepository settingRepository;
     private final SchoolRepository schoolRepository;
     private final ObjectMapper objectMapper;
+    private final NoticeBoardSseService noticeBoardSseService;
+
+    private static final String CODE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    private static final java.security.SecureRandom SECURE_RANDOM = new java.security.SecureRandom();
 
     public static final Set<Integer> SUPPORTED_THEME_IDS = Set.of(1, 2, 3, 4, 5, 6, 7, 8, 9);
+
+    private String generateNoticeBoardCode(int length) {
+        StringBuilder sb = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            sb.append(CODE_CHARS.charAt(SECURE_RANDOM.nextInt(CODE_CHARS.length())));
+        }
+        return sb.toString();
+    }
 
     private Long resolveSchoolId(Long schoolId) {
         if (schoolId != null) return schoolId;
@@ -106,7 +118,9 @@ public class CmsService {
                 .seoDescription(dto.getSeoDescription())
                 .sidebar(dto.getSidebar() != null ? dto.getSidebar() : false)
                 .build();
-        return toEventDto(eventRepository.save(event));
+        CmsEvent saved = eventRepository.save(event);
+        noticeBoardSseService.notifyUpdatedAfterCommit(saved.getSchoolId(), "event_created");
+        return toEventDto(saved);
     }
 
     @Transactional
@@ -126,15 +140,18 @@ public class CmsService {
         event.setSeoDescription(dto.getSeoDescription());
         if (dto.getSidebar() != null) event.setSidebar(dto.getSidebar());
 
-        return toEventDto(eventRepository.save(event));
+        CmsEvent saved = eventRepository.save(event);
+        noticeBoardSseService.notifyUpdatedAfterCommit(saved.getSchoolId(), "event_updated");
+        return toEventDto(saved);
     }
 
     @Transactional
     public void deleteEvent(Long id) {
-        if (!eventRepository.existsById(id)) {
-            throw new ResourceNotFoundException("Event not found with id: " + id);
-        }
+        CmsEvent event = eventRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Event not found with id: " + id));
+        Long schoolId = event.getSchoolId();
         eventRepository.deleteById(id);
+        noticeBoardSseService.notifyUpdatedAfterCommit(schoolId, "event_deleted");
     }
 
     private CmsEventDto toEventDto(CmsEvent entity) {
@@ -308,7 +325,9 @@ public class CmsService {
                 .seoDescription(dto.getSeoDescription())
                 .sidebar(dto.getSidebar() != null ? dto.getSidebar() : false)
                 .build();
-        return toNoticeDto(noticeRepository.save(notice));
+        CmsNotice saved = noticeRepository.save(notice);
+        noticeBoardSseService.notifyUpdatedAfterCommit(saved.getSchoolId(), "notice_created");
+        return toNoticeDto(saved);
     }
 
     @Transactional
@@ -326,15 +345,18 @@ public class CmsService {
         notice.setSeoDescription(dto.getSeoDescription());
         if (dto.getSidebar() != null) notice.setSidebar(dto.getSidebar());
 
-        return toNoticeDto(noticeRepository.save(notice));
+        CmsNotice saved = noticeRepository.save(notice);
+        noticeBoardSseService.notifyUpdatedAfterCommit(saved.getSchoolId(), "notice_updated");
+        return toNoticeDto(saved);
     }
 
     @Transactional
     public void deleteNotice(Long id) {
-        if (!noticeRepository.existsById(id)) {
-            throw new ResourceNotFoundException("Notice not found with id: " + id);
-        }
+        CmsNotice notice = noticeRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Notice not found with id: " + id));
+        Long schoolId = notice.getSchoolId();
         noticeRepository.deleteById(id);
+        noticeBoardSseService.notifyUpdatedAfterCommit(schoolId, "notice_deleted");
     }
 
     private CmsNoticeDto toNoticeDto(CmsNotice entity) {
@@ -679,21 +701,29 @@ public class CmsService {
                 .size(dto.getSize() != null ? dto.getSize() : "1.2 MB")
                 .uploadDate(dto.getUploadDate() != null ? dto.getUploadDate() : "Today")
                 .build();
-        return toBannerDto(bannerRepository.save(banner));
+        CmsBanner saved = bannerRepository.save(banner);
+        noticeBoardSseService.notifyUpdatedAfterCommit(saved.getSchoolId(), "banner_created");
+        return toBannerDto(saved);
     }
 
     @Transactional
     public void deleteBanner(Long id) {
-        if (!bannerRepository.existsById(id)) {
-            throw new ResourceNotFoundException("Banner not found with id: " + id);
-        }
+        CmsBanner banner = bannerRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Banner not found with id: " + id));
+        Long schoolId = banner.getSchoolId();
         bannerRepository.deleteById(id);
+        noticeBoardSseService.notifyUpdatedAfterCommit(schoolId, "banner_deleted");
     }
 
     @Transactional
     public void deleteBannersBulk(List<Long> ids) {
         if (ids != null && !ids.isEmpty()) {
+            Set<Long> schoolIds = bannerRepository.findAllById(ids).stream()
+                    .map(CmsBanner::getSchoolId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
             bannerRepository.deleteAllById(ids);
+            schoolIds.forEach(sId -> noticeBoardSseService.notifyUpdatedAfterCommit(sId, "banners_deleted"));
         }
     }
 
@@ -753,21 +783,29 @@ public class CmsService {
                 .uploadDate(dto.getUploadDate() != null ? dto.getUploadDate() : "Today")
                 .youtubeUrl(dto.getYoutubeUrl())
                 .build();
-        return toMediaDto(mediaRepository.save(media));
+        CmsMedia saved = mediaRepository.save(media);
+        noticeBoardSseService.notifyUpdatedAfterCommit(saved.getSchoolId(), "media_created");
+        return toMediaDto(saved);
     }
 
     @Transactional
     public void deleteMedia(Long id) {
-        if (!mediaRepository.existsById(id)) {
-            throw new ResourceNotFoundException("Media not found with id: " + id);
-        }
+        CmsMedia media = mediaRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Media not found with id: " + id));
+        Long schoolId = media.getSchoolId();
         mediaRepository.deleteById(id);
+        noticeBoardSseService.notifyUpdatedAfterCommit(schoolId, "media_deleted");
     }
 
     @Transactional
     public void deleteMediaBulk(List<Long> ids) {
         if (ids != null && !ids.isEmpty()) {
+            Set<Long> schoolIds = mediaRepository.findAllById(ids).stream()
+                    .map(CmsMedia::getSchoolId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
             mediaRepository.deleteAllById(ids);
+            schoolIds.forEach(sId -> noticeBoardSseService.notifyUpdatedAfterCommit(sId, "media_deleted"));
         }
     }
 
@@ -1293,7 +1331,187 @@ public class CmsService {
         if (dto.getActiveThemeId() != null) setting.setActiveThemeId(dto.getActiveThemeId());
 
         CmsSetting saved = settingRepository.save(setting);
+        noticeBoardSseService.notifyUpdatedAfterCommit(saved.getSchoolId(), "settings_updated");
         return toSettingDto(saved);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // 10. DIGITAL NOTICE BOARD (ZERO-POLLING KIOSK)
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    @Transactional
+    public NoticeBoardConfigDto getNoticeBoardConfig(Long schoolId) {
+        Long targetSchoolId = resolveSchoolId(schoolId);
+        if (targetSchoolId == null) {
+            throw new IllegalArgumentException("Active school context is required");
+        }
+        CmsSetting setting = settingRepository.findFirstBySchoolIdOrderByIdAsc(targetSchoolId)
+                .orElseGet(() -> CmsSetting.builder().schoolId(targetSchoolId).build());
+
+        if (setting.getNoticeBoardCode() == null || setting.getNoticeBoardCode().isBlank()) {
+            setting.setNoticeBoardCode(generateUniqueNoticeBoardCode());
+            if (setting.getNoticeBoardThemeId() == null) setting.setNoticeBoardThemeId(6);
+            if (setting.getNoticeBoardEnabled() == null) setting.setNoticeBoardEnabled(true);
+            setting = settingRepository.save(setting);
+        }
+
+        String schoolName = schoolRepository.findById(targetSchoolId)
+                .map(School::getName)
+                .orElse(setting.getMetaTitle());
+
+        return NoticeBoardConfigDto.builder()
+                .code(setting.getNoticeBoardCode())
+                .activeThemeId(setting.getNoticeBoardThemeId() != null ? setting.getNoticeBoardThemeId() : 6)
+                .enabled(setting.getNoticeBoardEnabled() != null ? setting.getNoticeBoardEnabled() : true)
+                .schoolId(targetSchoolId)
+                .schoolName(schoolName)
+                .build();
+    }
+
+    @Transactional
+    public NoticeBoardConfigDto updateNoticeBoardConfig(Long schoolId, NoticeBoardConfigDto dto) {
+        AuthenticatedUser currentUser = AuthContextHolder.get();
+        Long requestedSchoolId = (dto.getSchoolId() != null) ? dto.getSchoolId() : schoolId;
+        if (currentUser != null && currentUser.schoolId() != null
+                && requestedSchoolId != null
+                && !currentUser.schoolId().equals(requestedSchoolId)) {
+            throw new ForbiddenException("Cannot modify Digital Notice Board settings for another school");
+        }
+        Long targetSchoolId = (currentUser != null && currentUser.schoolId() != null)
+                ? currentUser.schoolId()
+                : resolveSchoolId(requestedSchoolId);
+        if (targetSchoolId == null) {
+            throw new IllegalArgumentException("Active school context is required");
+        }
+
+        CmsSetting setting = settingRepository.findFirstBySchoolIdOrderByIdAsc(targetSchoolId)
+                .orElseGet(() -> CmsSetting.builder().schoolId(targetSchoolId).build());
+
+        if (dto.getCode() != null && !dto.getCode().isBlank()) {
+            String trimmed = dto.getCode().trim();
+            settingRepository.findFirstByNoticeBoardCode(trimmed).ifPresent(existing -> {
+                if (!existing.getId().equals(setting.getId())) {
+                    throw new IllegalArgumentException("Notice board code is already in use. Please generate a new code.");
+                }
+            });
+            setting.setNoticeBoardCode(trimmed);
+        } else if (setting.getNoticeBoardCode() == null || setting.getNoticeBoardCode().isBlank()) {
+            setting.setNoticeBoardCode(generateUniqueNoticeBoardCode());
+        }
+
+        if (dto.getActiveThemeId() != null) {
+            setting.setNoticeBoardThemeId(dto.getActiveThemeId());
+        }
+        if (dto.getEnabled() != null) {
+            setting.setNoticeBoardEnabled(dto.getEnabled());
+        }
+
+        CmsSetting saved = settingRepository.save(setting);
+        noticeBoardSseService.notifyUpdatedAfterCommit(targetSchoolId, "config_updated");
+
+        String schoolName = schoolRepository.findById(targetSchoolId)
+                .map(School::getName)
+                .orElse(saved.getMetaTitle());
+
+        return NoticeBoardConfigDto.builder()
+                .code(saved.getNoticeBoardCode())
+                .activeThemeId(saved.getNoticeBoardThemeId() != null ? saved.getNoticeBoardThemeId() : 6)
+                .enabled(saved.getNoticeBoardEnabled() != null ? saved.getNoticeBoardEnabled() : true)
+                .schoolId(targetSchoolId)
+                .schoolName(schoolName)
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public Long resolveActiveNoticeBoardSchoolId(String code) {
+        if (code == null || code.isBlank()) {
+            throw new ResourceNotFoundException("Invalid notice board display code");
+        }
+        CmsSetting setting = settingRepository.findFirstByNoticeBoardCode(code.trim())
+                .orElseThrow(() -> new ResourceNotFoundException("Digital Notice Board not found for code"));
+        if (Boolean.FALSE.equals(setting.getNoticeBoardEnabled())) {
+            throw new ForbiddenException("This Digital Notice Board display has been disabled by the administrator");
+        }
+        if (setting.getSchoolId() == null) {
+            throw new ResourceNotFoundException("Digital Notice Board is not linked to a school");
+        }
+        return setting.getSchoolId();
+    }
+
+    @Transactional(readOnly = true)
+    public NoticeBoardSnapshotDto getPublicNoticeBoardSnapshot(String code) {
+        if (code == null || code.isBlank()) {
+            throw new ResourceNotFoundException("Invalid notice board display code");
+        }
+        CmsSetting setting = settingRepository.findFirstByNoticeBoardCode(code.trim())
+                .orElseThrow(() -> new ResourceNotFoundException("Digital Notice Board not found for code"));
+        if (Boolean.FALSE.equals(setting.getNoticeBoardEnabled())) {
+            throw new ForbiddenException("This Digital Notice Board display has been disabled by the administrator");
+        }
+        Long schoolId = setting.getSchoolId();
+        String schoolName = schoolId != null
+                ? schoolRepository.findById(schoolId).map(School::getName).orElse(setting.getMetaTitle())
+                : setting.getMetaTitle();
+
+        List<CmsNoticeDto> notices = (schoolId != null
+                ? noticeRepository.findBySchoolIdOrderByIdDesc(schoolId)
+                : List.<CmsNotice>of()).stream()
+                .limit(12)
+                .map(this::toNoticeDto)
+                .collect(Collectors.toList());
+
+        List<CmsEventDto> events = (schoolId != null
+                ? eventRepository.findBySchoolIdOrderByIdDesc(schoolId)
+                : List.<CmsEvent>of()).stream()
+                .limit(8)
+                .map(this::toEventDto)
+                .collect(Collectors.toList());
+
+        List<CmsBannerDto> banners = (schoolId != null
+                ? bannerRepository.findBySchoolIdOrderByIdDesc(schoolId)
+                : List.<CmsBanner>of()).stream()
+                .filter(b -> b.getUrl() != null && !b.getUrl().isBlank())
+                .limit(10)
+                .map(this::toBannerDto)
+                .collect(Collectors.toList());
+
+        List<CmsMediaDto> videos = (schoolId != null
+                ? mediaRepository.findBySchoolIdOrderByIdDesc(schoolId)
+                : List.<CmsMedia>of()).stream()
+                .filter(m -> {
+                    String ft = m.getFileType() == null ? "" : m.getFileType().toLowerCase();
+                    return "video".equals(ft) || "youtube".equals(ft)
+                            || (m.getYoutubeUrl() != null && !m.getYoutubeUrl().isBlank());
+                })
+                .limit(6)
+                .map(this::toMediaDto)
+                .collect(Collectors.toList());
+
+        return NoticeBoardSnapshotDto.builder()
+                .schoolId(schoolId)
+                .schoolName(schoolName != null && !schoolName.isBlank() ? schoolName : "Digital Notice Board")
+                .websiteLogo(setting.getWebsiteLogo())
+                .description(setting.getMetaDescription())
+                .code(setting.getNoticeBoardCode())
+                .activeThemeId(setting.getNoticeBoardThemeId() != null ? setting.getNoticeBoardThemeId() : 6)
+                .enabled(setting.getNoticeBoardEnabled() != null ? setting.getNoticeBoardEnabled() : true)
+                .schoolTourVideoUrl(setting.getSchoolTourVideoUrl())
+                .updatedAt(setting.getUpdatedAt() != null ? setting.getUpdatedAt().toString() : null)
+                .notices(notices)
+                .events(events)
+                .banners(banners)
+                .videos(videos)
+                .build();
+    }
+
+    private String generateUniqueNoticeBoardCode() {
+        for (int attempt = 0; attempt < 5; attempt++) {
+            String candidate = generateNoticeBoardCode(30);
+            if (settingRepository.findFirstByNoticeBoardCode(candidate).isEmpty()) {
+                return candidate;
+            }
+        }
+        return generateNoticeBoardCode(32);
     }
 
     private void seedSettings() {

@@ -153,6 +153,18 @@ public class CmsSetting {
     @Builder.Default
     private Integer activeThemeId = 1;
 
+    // Digital Notice Board Kiosk Settings
+    @Column(name = "notice_board_code", length = 64)
+    private String noticeBoardCode;
+
+    @Column(name = "notice_board_theme_id")
+    @Builder.Default
+    private Integer noticeBoardThemeId = 6;
+
+    @Column(name = "notice_board_enabled")
+    @Builder.Default
+    private Boolean noticeBoardEnabled = true;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
