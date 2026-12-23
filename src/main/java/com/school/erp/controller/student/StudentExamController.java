@@ -8,6 +8,7 @@ import com.school.erp.dto.exam.StudentReportCardResponse;
 import com.school.erp.dto.exam.StudentExamAttendanceItemResponse;
 import com.school.erp.entity.auth.UserRole;
 import com.school.erp.entity.exam.ExamAttendance;
+import com.school.erp.entity.exam.ExamSchedule;
 import com.school.erp.entity.student.Student;
 import com.school.erp.entity.student.StudentParent;
 import com.school.erp.exception.ResourceNotFoundException;
@@ -194,6 +195,16 @@ public class StudentExamController {
                         isEligible = applicabilities.stream()
                                 .anyMatch(app -> app.getSchoolClass().getId().equals(classId)
                                         && (app.getSection() == null || app.getSection().getId().equals(sectionId)));
+                    } else {
+                        // Fallback: when an exam was scheduled directly without scope blueprint rows,
+                        // consider the student eligible if papers are scheduled for their class/section.
+                        List<ExamSchedule> classSchedules = examScheduleRepository
+                                .findBySchoolIdAndExamSetupIdAndSchoolClassIdOrderByExamDateAscStartTimeAsc(
+                                        schoolId, setup.getId(), classId);
+                        isEligible = classSchedules.stream()
+                                .anyMatch(sc -> sc.getSection() == null
+                                        || sectionId == null
+                                        || sc.getSection().getId().equals(sectionId));
                     }
                 }
 

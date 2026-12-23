@@ -603,7 +603,28 @@ public class ExamAdmitCardService {
                 }
             }
         } else {
-            students = studentRepository.findBySchoolId(schoolId);
+            // If no explicit applicabilities are configured, scope the roster to classes/sections
+            // that actually have scheduled papers so unrelated students don't show "no exam scheduled".
+            List<ExamSchedule> schedules = examScheduleRepository.findBySchoolIdAndExamSetupId(schoolId, examSetupId);
+            if (!schedules.isEmpty()) {
+                students = new java.util.ArrayList<>();
+                Set<String> seenScopes = new HashSet<>();
+                for (ExamSchedule sc : schedules) {
+                    if (sc.getSchoolClass() == null || sc.getSchoolClass().getId() == null) continue;
+                    Long cId = sc.getSchoolClass().getId();
+                    Long sId = sc.getSection() != null ? sc.getSection().getId() : null;
+                    String scopeKey = cId + ":" + (sId != null ? sId : "ALL");
+                    if (!seenScopes.add(scopeKey)) continue;
+                    if (sId != null) {
+                        students.addAll(studentRepository.findBySchoolIdAndSchoolClassIdAndSectionId(schoolId, cId, sId));
+                    } else {
+                        students.addAll(studentRepository.findBySchoolIdAndSchoolClassId(schoolId, cId));
+                    }
+                }
+                students = students.stream().distinct().collect(Collectors.toList());
+            } else {
+                students = studentRepository.findBySchoolId(schoolId);
+            }
         }
 
         syncStudentsToRoster(setup, students);
