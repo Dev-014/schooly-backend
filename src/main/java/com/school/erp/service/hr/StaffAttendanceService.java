@@ -370,6 +370,71 @@ public class StaffAttendanceService {
     }
 
     @Transactional(readOnly = true)
+    public StaffMonthlyAttendanceBreakdownDTO getStaffYearlyAttendance(Long schoolId, Long staffId, Integer year) {
+        Staff staff = staffRepository.findByIdAndSchoolId(staffId, schoolId)
+                .orElseThrow(() -> new RuntimeException("Staff not found in this school"));
+
+        int y = year != null ? year : LocalDate.now().getYear();
+        LocalDate startDate = LocalDate.of(y, 1, 1);
+        LocalDate endDate = LocalDate.of(y, 12, 31);
+        int totalDays = endDate.getDayOfYear();
+
+        List<StaffAttendance> records = staffAttendanceRepository
+                .findByStaffIdAndAttendanceDateBetween(staffId, startDate, endDate);
+
+        long presentCount = 0;
+        long absentCount = 0;
+        long lateCount = 0;
+        long halfDayCount = 0;
+        long onLeaveCount = 0;
+
+        for (StaffAttendance rec : records) {
+            String status = rec.getStatus() != null ? rec.getStatus().toUpperCase() : "";
+            switch (status) {
+                case "PRESENT" -> presentCount++;
+                case "ABSENT" -> absentCount++;
+                case "LATE" -> lateCount++;
+                case "HALF_DAY" -> halfDayCount++;
+                case "ON_LEAVE", "LEAVE" -> onLeaveCount++;
+            }
+        }
+
+        long markedDays = presentCount + absentCount + lateCount + halfDayCount + onLeaveCount;
+        long unmarkedCount = Math.max(0, totalDays - markedDays);
+
+        double attendancePercentage = markedDays > 0
+                ? BigDecimal.valueOf((presentCount + lateCount + (halfDayCount * 0.5)) * 100.0 / markedDays)
+                .setScale(1, RoundingMode.HALF_UP).doubleValue()
+                : 0.0;
+
+        List<StaffAttendanceDTO> dtoList = records.stream()
+                .map(r -> mapToDTO(r, staff))
+                .collect(Collectors.toList());
+
+        String fullName = ((staff.getFirstName() != null ? staff.getFirstName() : "") + " " +
+                (staff.getLastName() != null ? staff.getLastName() : "")).trim();
+
+        return StaffMonthlyAttendanceBreakdownDTO.builder()
+                .staffId(staff.getId())
+                .staffName(!fullName.isEmpty() ? fullName : "Staff #" + staff.getId())
+                .staffCode(resolveStaffCode(staff))
+                .department(staff.getDepartment() != null ? staff.getDepartment() : "General")
+                .designation(staff.getDesignation() != null ? staff.getDesignation() : "Staff Member")
+                .month(null)
+                .year(y)
+                .totalDays(totalDays)
+                .presentCount(presentCount)
+                .absentCount(absentCount)
+                .lateCount(lateCount)
+                .halfDayCount(halfDayCount)
+                .onLeaveCount(onLeaveCount)
+                .unmarkedCount(unmarkedCount)
+                .attendancePercentage(attendancePercentage)
+                .records(dtoList)
+                .build();
+    }
+
+    @Transactional(readOnly = true)
     public StaffMonthlyAttendanceBreakdownDTO getMyMonthlyAttendance(Long schoolId, Integer year, Integer month) {
         var ctx = AuthContextHolder.get();
         if (ctx == null || ctx.userId() == null) {

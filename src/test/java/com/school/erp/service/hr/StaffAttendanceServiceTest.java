@@ -184,4 +184,53 @@ class StaffAttendanceServiceTest {
         assertEquals(2, result.size());
         verify(staffAttendanceRepository, times(2)).save(any(StaffAttendance.class));
     }
+
+    @Test
+    void testGetStaffYearlyAttendance_AggregatesAllMonths() {
+        when(staffRepository.findByIdAndSchoolId(10L, 1L)).thenReturn(Optional.of(staff1));
+
+        StaffAttendance jan = new StaffAttendance();
+        jan.setId(1L);
+        jan.setSchool(school);
+        jan.setStaff(staff1);
+        jan.setAttendanceDate(LocalDate.of(2026, 1, 5));
+        jan.setStatus("PRESENT");
+
+        StaffAttendance feb = new StaffAttendance();
+        feb.setId(2L);
+        feb.setSchool(school);
+        feb.setStaff(staff1);
+        feb.setAttendanceDate(LocalDate.of(2026, 2, 10));
+        feb.setStatus("ON_LEAVE");
+
+        StaffAttendance mar = new StaffAttendance();
+        mar.setId(3L);
+        mar.setSchool(school);
+        mar.setStaff(staff1);
+        mar.setAttendanceDate(LocalDate.of(2026, 3, 12));
+        mar.setStatus("LATE");
+
+        StaffAttendance apr = new StaffAttendance();
+        apr.setId(4L);
+        apr.setSchool(school);
+        apr.setStaff(staff1);
+        apr.setAttendanceDate(LocalDate.of(2026, 4, 14));
+        apr.setStatus("ABSENT");
+
+        when(staffAttendanceRepository.findByStaffIdAndAttendanceDateBetween(
+                10L, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31)))
+                .thenReturn(List.of(jan, feb, mar, apr));
+
+        var res = staffAttendanceService.getStaffYearlyAttendance(1L, 10L, 2026);
+
+        assertNotNull(res);
+        assertEquals(2026, res.getYear());
+        assertNull(res.getMonth());
+        assertEquals(1L, res.getPresentCount());
+        assertEquals(1L, res.getOnLeaveCount());
+        assertEquals(1L, res.getLateCount());
+        assertEquals(1L, res.getAbsentCount());
+        assertEquals(4, res.getRecords().size());
+        assertEquals(50.0, res.getAttendancePercentage());
+    }
 }
