@@ -323,7 +323,10 @@ public class QuestionPaperService {
         if (result.sets().isEmpty()) {
             String message = switch (result.status()) {
                 case INFEASIBLE -> !priorIds.isEmpty() ? "No different set fits this preset with the currently approved questions."
-                        : previous == null ? diagnoseInfeasible(blueprint, input)
+                        : previous == null
+                                ? (!optimizer.structurallyFeasible(blueprint)
+                                    ? "The selected question mark sizes cannot add up to every chapter and difficulty target (for example, odd targets like 5 marks cannot be formed from only 2-mark or 4-mark rules). Add 1-mark or odd-mark rules, or adjust chapter/difficulty marks."
+                                    : diagnoseInfeasible(blueprint, input))
                         : "There are too few unused templates for a fully different edition. Replace an individual slot or add questions.";
                 case UNKNOWN -> "The solver reached its time limit. Try a narrower blueprint.";
                 default -> "The optimization model could not produce a paper.";
