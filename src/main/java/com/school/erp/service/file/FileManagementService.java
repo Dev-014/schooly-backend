@@ -64,7 +64,7 @@ public class FileManagementService {
     private final AuthContextService authContextService;
     private final FileStoragePathService fileStoragePathService;
 
-    @Value("${app.aws.s3.bucket:${AWS_S3_BUCKET:schooly-dev-files}}")
+    @Value("${app.r2.bucket:${R2_BUCKET:schooly-dev-files}}")
     private String defaultBucketName;
 
     @Value("${app.file-management.download-url-expiration-minutes:15}")
@@ -101,7 +101,7 @@ public class FileManagementService {
                 .id(fileId)
                 .school(school)
                 .originalFileName(request.fileName())
-                .storageProvider("S3")
+                .storageProvider("R2")
                 .bucketName(defaultBucketName)
                 .storageKey(storageKey)
                 .mimeType(request.contentType())

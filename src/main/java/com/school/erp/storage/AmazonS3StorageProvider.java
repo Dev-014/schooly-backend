@@ -40,7 +40,6 @@ public class AmazonS3StorageProvider implements ObjectStorageProvider {
                 .bucket(bucket)
                 .key(key)
                 .contentType(contentType)
-                .serverSideEncryption(ServerSideEncryption.AES256)
                 .build();
 
         PutObjectPresignRequest presignRequest = PutObjectPresignRequest.builder()
@@ -52,7 +51,6 @@ public class AmazonS3StorageProvider implements ObjectStorageProvider {
 
         Map<String, String> requiredHeaders = new HashMap<>();
         requiredHeaders.put("Content-Type", contentType);
-        requiredHeaders.put("x-amz-server-side-encryption", "AES256");
 
         Instant expiresAt = Instant.now().plus(expiration);
         return new PresignedUploadResponse(
@@ -112,7 +110,6 @@ public class AmazonS3StorageProvider implements ObjectStorageProvider {
                         .bucket(bucket)
                         .key(key)
                         .contentType(contentType != null ? contentType : "application/octet-stream")
-                        .serverSideEncryption(ServerSideEncryption.AES256)
                         .build(),
                 RequestBody.fromBytes(content)
         );
@@ -165,13 +162,12 @@ public class AmazonS3StorageProvider implements ObjectStorageProvider {
                             .bucket(bucket)
                             .key(normalizedKey)
                             .contentType("application/x-directory")
-                            .serverSideEncryption(ServerSideEncryption.AES256)
                             .build(),
                     RequestBody.empty()
             );
-            log.info("Created S3 folder directory: bucket={}, folder={}", bucket, normalizedKey);
+            log.info("Created object storage folder directory: bucket={}, folder={}", bucket, normalizedKey);
         } catch (Exception e) {
-            log.warn("Failed to create S3 folder directory: bucket={}, folder={}", bucket, normalizedKey, e);
+            log.warn("Failed to create object storage folder directory: bucket={}, folder={}", bucket, normalizedKey, e);
         }
     }
 }

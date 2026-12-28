@@ -14,7 +14,11 @@ vault_db_password: "CHANGE_ME_STRONG_SCHOOLY_APP_DB_PASSWORD"
 vault_jwt_secret: "CHANGE_ME_AT_LEAST_32_CHAR_RANDOM_JWT_SECRET"
 vault_backup_passphrase: "CHANGE_ME_STRONG_BACKUP_ENCRYPTION_PASSPHRASE"
 
-# AWS S3 credentials (for app file storage and/or off-server DB backups)
+# Cloudflare R2 credentials (for app file storage)
+vault_r2_access_key_id: ""
+vault_r2_secret_access_key: ""
+
+# AWS S3 credentials (optional, for off-server DB backups)
 vault_aws_access_key_id: ""
 vault_aws_secret_access_key: ""
 
