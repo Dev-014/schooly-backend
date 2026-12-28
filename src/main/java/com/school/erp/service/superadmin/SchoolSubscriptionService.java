@@ -11,6 +11,7 @@ import com.school.erp.repository.superadmin.*;
 import com.school.erp.service.finance.RazorpayGatewayService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.school.erp.exception.BadRequestException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -50,14 +51,26 @@ public class SchoolSubscriptionService {
         School school = schoolRepository.findById(request.schoolId())
                 .orElseThrow(() -> new RuntimeException("School not found with ID: " + request.schoolId()));
 
-        SubscriptionPlan plan = planRepository.findAllByStatus("ACTIVE").stream()
-                .filter(p -> p.getName().equalsIgnoreCase(request.planName()) || p.getCode().equalsIgnoreCase(request.planName()))
+        String requestedPlan = request.planName().trim();
+        List<SubscriptionPlan> activePlans = planRepository.findAllByStatus("ACTIVE");
+        SubscriptionPlan plan = activePlans.stream()
+                .filter(p -> requestedPlan.equalsIgnoreCase(p.getCode()))
                 .findFirst()
-                .orElseGet(() -> planRepository.findAll().stream().findFirst()
-                        .orElseThrow(() -> new RuntimeException("No subscription plan available")));
+                .orElseGet(() -> activePlans.stream()
+                        .filter(p -> requestedPlan.equalsIgnoreCase(p.getName()))
+                        .findFirst()
+                        .orElseThrow(() -> new BadRequestException("Unknown or inactive subscription plan")));
 
-        BigDecimal pricePerStudent = plan.getPricePerStudent() != null ? plan.getPricePerStudent() : BigDecimal.valueOf(20);
+        BigDecimal pricePerStudent = plan.getPricePerStudent();
+        if ("ENTERPRISE".equals(requestedPlan)) {
+            // The legacy onboarding plan has a fixed rate independent of the enterprise catalog quote.
+            pricePerStudent = BigDecimal.valueOf(30);
+        }
+        if (pricePerStudent == null || pricePerStudent.signum() <= 0) {
+            throw new BadRequestException("Subscription plan has no payable student rate");
+        }
         int multiplier = switch (request.billingCycle().toUpperCase()) {
+            case "MONTHLY" -> 1;
             case "QUARTERLY" -> 3;
             case "HALF_YEARLY" -> 6;
             default -> 12; // YEARLY
@@ -65,7 +78,7 @@ public class SchoolSubscriptionService {
 
         BigDecimal baseAmount = pricePerStudent.multiply(BigDecimal.valueOf(request.studentCount()))
                 .multiply(BigDecimal.valueOf(multiplier));
-        BigDecimal gstAmount = baseAmount.multiply(BigDecimal.valueOf(0.18)).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal gstAmount = baseAmount.multiply(BigDecimal.valueOf(0.18)).setScale(0, RoundingMode.HALF_UP);
         BigDecimal grandTotal = baseAmount.add(gstAmount);
 
         // Find or create pending subscription record
@@ -143,6 +156,7 @@ public class SchoolSubscriptionService {
         sub.setStartDate(LocalDate.now());
 
         int months = switch (sub.getBillingPeriod().toUpperCase()) {
+            case "MONTHLY" -> 1;
             case "QUARTERLY" -> 3;
             case "HALF_YEARLY" -> 6;
             default -> 12;

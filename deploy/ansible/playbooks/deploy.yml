@@ -32,12 +32,12 @@
           - backup_passphrase is defined
           - "'CHANGE_ME' not in backup_passphrase"
           - backup_passphrase | length >= 16
-          - storage_provider in ['local', 's3']
-          - "(storage_provider != 's3') or ((aws_s3_bucket | default('') | length > 0) and ('REPLACE_WITH' not in (aws_s3_bucket | default(''))) and (aws_access_key_id | default('') | length > 0) and (aws_secret_access_key | default('') | length > 0))"
+          - storage_provider in ['local', 'r2']
+          - "(storage_provider != 'r2') or ((r2_endpoint | default('') | length > 0) and ('REPLACE_WITH' not in (r2_endpoint | default(''))) and (r2_bucket | default('') | length > 0) and ('REPLACE_WITH' not in (r2_bucket | default(''))) and (r2_access_key_id | default('') | length > 0) and (r2_secret_access_key | default('') | length > 0))"
         fail_msg: >-
           Pre-deployment validation failed. Replace all REPLACE_WITH_* placeholders in
-          group_vars/all.yml (api_domain, repo_url_backend, app_cors_allowed_origins, and S3
-          settings if storage_provider='s3') and supply distinct strong secrets in
+          group_vars/all.yml (api_domain, repo_url_backend, app_cors_allowed_origins, and R2
+          settings if storage_provider='r2') and supply distinct strong secrets in
           Ansible-Vault-encrypted group_vars/vault.yml.
 
     - name: Check free disk space on VPS (>= 5 GiB required before Docker build)

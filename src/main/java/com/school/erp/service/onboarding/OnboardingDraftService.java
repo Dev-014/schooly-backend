@@ -35,6 +35,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.security.SecureRandom;
 
 @Service
@@ -324,6 +325,13 @@ public class OnboardingDraftService {
             String billingCycle = "YEARLY";
             int studentCount = step3.get("studentCount") instanceof Number n ? n.intValue() : 0;
             java.math.BigDecimal grandTotal = parseBigDecimal(step3.get("grandTotal"));
+            java.math.BigDecimal baseAmount = parseBigDecimal(step3.get("planAmount"));
+            if (studentCount > 0 && ("BASIC".equals(planName) || "PRO".equals(planName))) {
+                java.math.BigDecimal rate = subscriptionPlan.getPricePerStudent();
+                if (rate == null || rate.multiply(java.math.BigDecimal.valueOf(12L * studentCount)).compareTo(baseAmount) != 0) {
+                    throw new BadRequestException("The subscription rate has changed. Review and save the payment step again.");
+                }
+            }
             String paymentPlanType = String.valueOf(step3.getOrDefault("paymentPlanType", "FULL"));
             boolean isTwoInstallments = "TWO_INSTALLMENTS".equalsIgnoreCase(paymentPlanType);
 
@@ -346,6 +354,9 @@ public class OnboardingDraftService {
             sub.setPlan(subscriptionPlan);
             sub.setBillingPeriod(billingCycle);
             sub.setTotalStudents(studentCount);
+            sub.setBaseAmount(baseAmount);
+            sub.setGstAmount(parseBigDecimal(step3.get("gstAmount")));
+            sub.setGstRate(parseBigDecimal(step3.get("gstRate")));
             sub.setTotalAmount(grandTotal);
             sub.setAmountPaid(firstInstallmentAmount);
             sub.setRemainingAmount(remainingAmount);
@@ -547,19 +558,24 @@ public class OnboardingDraftService {
         String normalized = rawPlanName != null ? rawPlanName.trim().toUpperCase() : "ENTERPRISE";
         List<SubscriptionPlan> activePlans = planRepository.findAllByStatus("ACTIVE");
 
+        Optional<SubscriptionPlan> exactPlan = activePlans.stream()
+                .filter(p -> normalized.equalsIgnoreCase(p.getCode()))
+                .findFirst();
+        if (exactPlan.isPresent()) return exactPlan.get();
+
         return activePlans.stream()
                 .filter(p -> {
                     String nameUpper = p.getName() != null ? p.getName().toUpperCase() : "";
                     String codeUpper = p.getCode() != null ? p.getCode().toUpperCase() : "";
-                    if (nameUpper.equals(normalized) || codeUpper.equals(normalized) || nameUpper.contains(normalized)) {
+                    if (nameUpper.equals(normalized) || codeUpper.equals(normalized)) {
                         return true;
                     }
-                    if ("BASIC".equals(normalized) && nameUpper.contains("ESSENTIAL")) return true;
+                    if ("BASIC".equals(normalized) && (nameUpper.contains("ESSENTIAL") || nameUpper.equals("STANDARD PLAN"))) return true;
                     if ("PRO".equals(normalized) && (nameUpper.contains("ADVANCED") || nameUpper.contains("PROFESSIONAL"))) return true;
                     return "ENTERPRISE".equals(normalized) && nameUpper.contains("PREMIUM");
                 })
                 .findFirst()
-                .orElseGet(() -> planRepository.findAll().stream().findFirst().orElse(null));
+                .orElse(null);
     }
 
     private String asString(Object raw) {

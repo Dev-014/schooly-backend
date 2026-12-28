@@ -64,10 +64,15 @@ jwt_secret: "{{ vault_jwt_secret }}"
 jwt_access_expiration_ms: 86400000
 jwt_refresh_expiration_ms: 604800000
 
-# --- File Storage ('local' or 's3') ---
+# --- File Storage ('local' or 'r2') ---
 storage_provider: "local"
+r2_endpoint: "REPLACE_WITH_R2_ENDPOINT_IF_USING_R2"
+r2_bucket: "REPLACE_WITH_R2_BUCKET_IF_USING_R2"
+r2_access_key_id: "{{ vault_r2_access_key_id | default('') }}"
+r2_secret_access_key: "{{ vault_r2_secret_access_key | default('') }}"
+
+# --- AWS S3 credentials (optional, kept for off-server PostgreSQL backups if used) ---
 aws_region: "ap-south-1"
-aws_s3_bucket: "REPLACE_WITH_S3_BUCKET_IF_USING_S3"
 aws_access_key_id: "{{ vault_aws_access_key_id | default('') }}"
 aws_secret_access_key: "{{ vault_aws_secret_access_key | default('') }}"
 
