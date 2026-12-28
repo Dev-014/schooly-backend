@@ -25,9 +25,13 @@ final class SchoolImportCsv {
     private static final int MAX_BYTES = 5 * 1024 * 1024;
     private static final int MAX_ROWS = 5_000;
     private static final int MAX_CELL_LENGTH = 255;
-    private static final Set<String> TEXT_COLUMNS = Set.of("first_name", "last_name", "guardian_name", "relationship", "address", "permanent_address");
+    private static final int MAX_LONG_TEXT_LENGTH = 1_000;
+    private static final Set<String> TEXT_COLUMNS = Set.of("first_name", "last_name", "guardian_name", "relationship",
+            "address", "permanent_address", "detailed_notes", "description");
+    private static final Set<String> LONG_TEXT_COLUMNS = Set.of("detailed_notes", "description");
     private static final Set<String> IDENTIFIER_COLUMNS = Set.of("admission_no", "staff_code",
-            "source_guardian_id", "student_admission_no", "roll_number");
+            "source_guardian_id", "student_admission_no", "roll_number",
+            "enquiry_number", "book_number", "isbn");
     private static final Pattern SCIENTIFIC_NOTATION = Pattern.compile("[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)[eE][+-]?[0-9]+");
 
     record Parsed(String digest, List<Map<String, String>> rows) {}
@@ -77,7 +81,8 @@ final class SchoolImportCsv {
                     for (String header : headersToRead) {
                         String raw = record.get(header);
                         boolean multiline = TEXT_COLUMNS.contains(header);
-                        if (raw.length() > MAX_CELL_LENGTH || raw.chars().anyMatch(character ->
+                        int maxLen = LONG_TEXT_COLUMNS.contains(header) ? MAX_LONG_TEXT_LENGTH : MAX_CELL_LENGTH;
+                        if (raw.length() > maxLen || raw.chars().anyMatch(character ->
                                 Character.isISOControl(character) && !(multiline && (character == '\r' || character == '\n')))) {
                             throw new BadRequestException("CSV data row " + record.getRecordNumber()
                                     + ", field " + header + " exceeds the field length or contains unsupported characters.");

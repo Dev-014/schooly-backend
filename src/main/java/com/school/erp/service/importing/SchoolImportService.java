@@ -10,7 +10,9 @@ import com.school.erp.exception.ForbiddenException;
 import com.school.erp.exception.ResourceNotFoundException;
 import com.school.erp.security.AuthContextService;
 import com.school.erp.security.AuthenticatedUser;
+import com.school.erp.service.auth.AuthorizationService;
 import com.school.erp.service.superadmin.EntitlementService;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.CannotAcquireLockException;
@@ -26,6 +28,8 @@ import java.util.UUID;
 @Service
 public class SchoolImportService {
     private static final String STUDENTS = "STUDENTS_AND_PLACEMENTS";
+    private static final String ADMISSION_ENQUIRIES = "ADMISSION_ENQUIRIES";
+    private static final String LIBRARY_BOOKS = "LIBRARY_BOOKS";
     private static final List<String> STUDENT_HEADERS = List.of("admission_no", "first_name", "last_name",
             "date_of_birth", "gender", "admission_date",
             "guardian_name", "guardian_relation", "guardian_phone", "guardian_email", "guardian_occupation",
@@ -39,12 +43,17 @@ public class SchoolImportService {
     private final EntitlementService entitlements;
     private final SchoolMasterImport masters;
     private final GuardianImport guardians;
+    private final FrontOfficeImport frontOffice;
+    private final LibraryBookImport libraryBooks;
+    private final ObjectProvider<AuthorizationService> authorizationServiceProvider;
     private final ApplicationEventPublisher events;
 
     @Autowired
     public SchoolImportService(AuthContextService auth, JdbcTemplate jdbc, ObjectMapper json,
                                StudentPlacementImport students, EntitlementService entitlements,
                                SchoolMasterImport masters, GuardianImport guardians,
+                               FrontOfficeImport frontOffice, LibraryBookImport libraryBooks,
+                               ObjectProvider<AuthorizationService> authorizationServiceProvider,
                                ApplicationEventPublisher events) {
         this.auth = auth;
         this.jdbc = jdbc;
@@ -53,7 +62,18 @@ public class SchoolImportService {
         this.entitlements = entitlements;
         this.masters = masters;
         this.guardians = guardians;
+        this.frontOffice = frontOffice;
+        this.libraryBooks = libraryBooks;
+        this.authorizationServiceProvider = authorizationServiceProvider;
         this.events = events;
+    }
+
+    public SchoolImportService(AuthContextService auth, JdbcTemplate jdbc, ObjectMapper json,
+                               StudentPlacementImport students, EntitlementService entitlements,
+                               SchoolMasterImport masters, GuardianImport guardians,
+                               ApplicationEventPublisher events) {
+        this(auth, jdbc, json, students, entitlements, masters, guardians,
+                new FrontOfficeImport(jdbc), new LibraryBookImport(jdbc), null, events);
     }
 
     public SchoolImportService(AuthContextService auth, JdbcTemplate jdbc, ObjectMapper json,
@@ -74,7 +94,9 @@ public class SchoolImportService {
                     "joining_date", "phone", "email")),
             new Dataset(STUDENTS, 3, STUDENT_HEADERS),
             new Dataset("GUARDIANS_AND_LINKS", 1, List.of("source_guardian_id", "guardian_name", "phone", "email",
-                    "student_admission_no", "relationship", "is_primary")));
+                    "student_admission_no", "relationship", "is_primary")),
+            new Dataset(ADMISSION_ENQUIRIES, 1, FrontOfficeImport.HEADERS),
+            new Dataset(LIBRARY_BOOKS, 1, LibraryBookImport.HEADERS));
 
     public record Dataset(String code, int version, List<String> headers) {}
     public record RowResult(long row, String action, String field, String message, String reference) {
@@ -115,9 +137,22 @@ public class SchoolImportService {
 
     @Transactional(readOnly = true)
     public List<Dataset> datasets(long schoolId) {
-        authorize(schoolId);
-        return DATASETS.stream().filter(item -> !item.code().equals("GUARDIANS_AND_LINKS"))
-                .filter(item -> entitlements.hasModuleAccess(schoolId, module(item.code()))).toList();
+        var actor = auth.requireCurrentUser();
+        if (isAdminActor(schoolId, actor)) {
+            authorize(schoolId, actor, true, null);
+            return DATASETS.stream().filter(item -> !item.code().equals("GUARDIANS_AND_LINKS"))
+                    .filter(item -> entitlements.hasModuleAccess(schoolId, module(item.code()))).toList();
+        }
+        checkSchoolAndImportAvailability(schoolId, actor, true);
+        var permitted = DATASETS.stream()
+                .filter(item -> !item.code().equals("GUARDIANS_AND_LINKS"))
+                .filter(item -> hasDelegatedPermission(schoolId, actor, item.code()))
+                .filter(item -> entitlements.hasModuleAccess(schoolId, module(item.code())))
+                .toList();
+        if (permitted.isEmpty()) {
+            throw new ForbiddenException("You do not have access to this school's imports.");
+        }
+        return permitted;
     }
 
     @Transactional
@@ -129,7 +164,7 @@ public class SchoolImportService {
     public Job upload(long schoolId, String dataset, int version, Long yearId,
                       Long targetClassId, Long targetSectionId, String targetRoleId, MultipartFile file) {
         var actor = auth.requireCurrentUser();
-        authorize(schoolId, actor);
+        authorize(schoolId, actor, true, dataset);
         var template = DATASETS.stream().filter(item -> !item.code().equals("GUARDIANS_AND_LINKS"))
                 .filter(item -> item.code().equals(dataset) && item.version() == version)
                 .findFirst().orElseThrow(() -> new BadRequestException("Choose a supported import template and version."));
@@ -272,13 +307,26 @@ public class SchoolImportService {
 
     @Transactional(readOnly = true)
     public Page<Job> history(long schoolId, int offset, String dataset) {
-        authorize(schoolId);
+        var actor = auth.requireCurrentUser();
         if (dataset != null && DATASETS.stream().noneMatch(item -> item.code().equals(dataset))) {
             throw new BadRequestException("Choose a supported import dataset.");
         }
+        String[] available;
+        if (isAdminActor(schoolId, actor)) {
+            authorize(schoolId, actor, true, dataset);
+            available = DATASETS.stream().filter(item -> entitlements.hasModuleAccess(schoolId, module(item.code())))
+                    .map(Dataset::code).toArray(String[]::new);
+        } else {
+            authorize(schoolId, actor, true, dataset);
+            available = DATASETS.stream()
+                    .filter(item -> hasDelegatedPermission(schoolId, actor, item.code()))
+                    .filter(item -> entitlements.hasModuleAccess(schoolId, module(item.code())))
+                    .map(Dataset::code).toArray(String[]::new);
+            if (available.length == 0) {
+                throw new ForbiddenException("You do not have access to this school's imports.");
+            }
+        }
         int start = Math.max(0, offset);
-        var available = DATASETS.stream().filter(item -> entitlements.hasModuleAccess(schoolId, module(item.code())))
-                .map(Dataset::code).toArray(String[]::new);
         var records = jdbc.query("""
                 SELECT job_id, category, status, academic_year_id, target_class_id, target_section_id, target_role_id,
                     preview_data, work_message, expires_at <= CURRENT_TIMESTAMP AS expired
@@ -298,16 +346,28 @@ public class SchoolImportService {
 
     @Transactional(readOnly = true)
     public Job get(long schoolId, long jobId) {
-        authorize(schoolId);
+        var actor = auth.requireCurrentUser();
+        if (isAdminActor(schoolId, actor)) {
+            authorize(schoolId, actor, true, null);
+        } else {
+            checkSchoolAndImportAvailability(schoolId, actor, true);
+        }
         var job = requireJob(schoolId, jobId, false).job();
+        authorize(schoolId, actor, true, job.dataset());
         entitlements.enforceModuleAccess(schoolId, module(job.dataset()));
         return job;
     }
 
     @Transactional(readOnly = true)
     public Page<RowResult> rows(long schoolId, long jobId, int offset, boolean errorsOnly) {
-        authorize(schoolId);
+        var actor = auth.requireCurrentUser();
+        if (isAdminActor(schoolId, actor)) {
+            authorize(schoolId, actor, true, null);
+        } else {
+            checkSchoolAndImportAvailability(schoolId, actor, true);
+        }
         var stored = requireJob(schoolId, jobId, false);
+        authorize(schoolId, actor, true, stored.job().dataset());
         entitlements.enforceModuleAccess(schoolId, module(stored.job().dataset()));
         int start = Math.max(0, offset);
         if (stored.expired() || !stored.hasStaging()) {
@@ -326,8 +386,13 @@ public class SchoolImportService {
     @Transactional
     public Job confirm(long schoolId, long jobId, String revision) {
         var actor = auth.requireCurrentUser();
-        authorize(schoolId, actor);
+        if (isAdminActor(schoolId, actor)) {
+            authorize(schoolId, actor, true, null);
+        } else {
+            checkSchoolAndImportAvailability(schoolId, actor, true);
+        }
         var observed = requireJob(schoolId, jobId, false).job();
+        authorize(schoolId, actor, true, observed.dataset());
         entitlements.enforceModuleAccess(schoolId, module(observed.dataset()));
         requireRevision(observed, revision);
         if (confirmationAccepted(observed)) {
@@ -381,8 +446,8 @@ public class SchoolImportService {
         }
         UserRole role = UserRole.valueOf(stored.queuedRole());
         var actor = new AuthenticatedUser(validate ? stored.uploader() : stored.confirmer(),
-                role == UserRole.ADMIN ? schoolId : null, role, null);
-        authorize(schoolId, actor);
+                role == UserRole.SUPER_ADMIN ? null : schoolId, role, null);
+        authorize(schoolId, actor, true, job.dataset());
         entitlements.enforceModuleAccess(schoolId, module(job.dataset()));
         List<Map<String, String>> rows = decode(stored.stagedRows(), new TypeReference<>() {});
         if (validate) {
@@ -407,7 +472,14 @@ public class SchoolImportService {
 
     @Transactional
     public Job discard(long schoolId, long jobId) {
-        authorize(schoolId);
+        var actor = auth.requireCurrentUser();
+        if (isAdminActor(schoolId, actor)) {
+            authorize(schoolId, actor, true, null);
+        } else {
+            checkSchoolAndImportAvailability(schoolId, actor, true);
+        }
+        var previewJob = requireJob(schoolId, jobId, false).job();
+        authorize(schoolId, actor, true, previewJob.dataset());
         lockSchool(schoolId);
         var stored = requireJob(schoolId, jobId, true);
         var job = stored.job();
@@ -451,6 +523,8 @@ public class SchoolImportService {
             case "SUBJECTS" -> masters.subjects(schoolId, rows, digest);
             case "STAFF_PROFILES" -> masters.staff(schoolId, targetRoleId, rows, digest);
             case "GUARDIANS_AND_LINKS" -> guardians.plan(schoolId, rows, digest);
+            case ADMISSION_ENQUIRIES -> frontOffice.enquiries(schoolId, rows, digest);
+            case LIBRARY_BOOKS -> libraryBooks.books(schoolId, rows, digest);
             default -> throw new BadRequestException("Choose a supported import dataset.");
         };
     }
@@ -460,8 +534,36 @@ public class SchoolImportService {
             case STUDENTS, "GUARDIANS_AND_LINKS" -> "STUDENT_INFO";
             case "CLASSES_AND_SECTIONS", "SUBJECTS" -> "ACADEMICS";
             case "STAFF_PROFILES" -> "STAFF_HR";
+            case ADMISSION_ENQUIRIES -> "FRONT_OFFICE";
+            case LIBRARY_BOOKS -> "LIBRARY";
             default -> throw new BadRequestException("Choose a supported import dataset.");
         };
+    }
+
+    private String delegatedPermission(String dataset) {
+        return switch (dataset) {
+            case ADMISSION_ENQUIRIES -> "front_office.admission_enquiry.view";
+            case LIBRARY_BOOKS -> "library.book.edit";
+            default -> null;
+        };
+    }
+
+    private boolean isAdminActor(long schoolId, AuthenticatedUser actor) {
+        boolean operator = actor.role() == UserRole.SUPER_ADMIN;
+        boolean schoolAdmin = actor.role() == UserRole.ADMIN && Long.valueOf(schoolId).equals(actor.schoolId());
+        return actor.impersonatorId() == null && (operator || schoolAdmin);
+    }
+
+    private boolean hasDelegatedPermission(long schoolId, AuthenticatedUser actor, String dataset) {
+        if (actor.impersonatorId() != null || !Long.valueOf(schoolId).equals(actor.schoolId())) {
+            return false;
+        }
+        String permission = delegatedPermission(dataset);
+        if (permission == null || authorizationServiceProvider == null) {
+            return false;
+        }
+        AuthorizationService authService = authorizationServiceProvider.getIfAvailable();
+        return authService != null && authService.hasPermission(schoolId, actor.userId(), permission);
     }
 
     private void authorize(long schoolId) {
@@ -469,20 +571,31 @@ public class SchoolImportService {
     }
 
     private void authorize(long schoolId, AuthenticatedUser actor) {
-        authorize(schoolId, actor, true);
+        authorize(schoolId, actor, true, null);
     }
 
     private void authorize(long schoolId, AuthenticatedUser actor, boolean checkImportAvailability) {
+        authorize(schoolId, actor, checkImportAvailability, null);
+    }
+
+    private void authorize(long schoolId, AuthenticatedUser actor, boolean checkImportAvailability, String dataset) {
         boolean operator = actor.role() == UserRole.SUPER_ADMIN;
         boolean schoolAdmin = actor.role() == UserRole.ADMIN && Long.valueOf(schoolId).equals(actor.schoolId());
-        if (actor.impersonatorId() != null || (!operator && !schoolAdmin)) {
+        if (actor.impersonatorId() != null) {
             throw new ForbiddenException("You do not have access to this school's imports.");
         }
-        if (checkImportAvailability && (!enabled || (!allowedSchools.isBlank()
-                && java.util.Arrays.stream(allowedSchools.split(","))
-                .map(String::strip).noneMatch(Long.toString(schoolId)::equals)))) {
-            throw new ForbiddenException("Imports are disabled for this school.");
+        if (!operator && !schoolAdmin) {
+            if (dataset != null && hasDelegatedPermission(schoolId, actor, dataset)) {
+                checkSchoolAndImportAvailability(schoolId, actor, checkImportAvailability);
+                return;
+            }
+            if (dataset == null && hasAnyDelegatedPermission(schoolId, actor)) {
+                checkSchoolAndImportAvailability(schoolId, actor, checkImportAvailability);
+                return;
+            }
+            throw new ForbiddenException("You do not have access to this school's imports.");
         }
+        checkSchoolAndImportAvailability(schoolId, actor, checkImportAvailability);
         Boolean activeActor = jdbc.queryForObject("""
                 SELECT EXISTS (
                     SELECT 1 FROM user_role_mappings m
@@ -494,6 +607,23 @@ public class SchoolImportService {
                 """, Boolean.class, actor.userId(), operator ? "SUPER_ADMIN" : "SCHOOL_ADMIN", operator, schoolId);
         if (!Boolean.TRUE.equals(activeActor)) {
             throw new ForbiddenException("Your current role does not allow school imports.");
+        }
+    }
+
+    private boolean hasAnyDelegatedPermission(long schoolId, AuthenticatedUser actor) {
+        return hasDelegatedPermission(schoolId, actor, ADMISSION_ENQUIRIES)
+                || hasDelegatedPermission(schoolId, actor, LIBRARY_BOOKS);
+    }
+
+    private void checkSchoolAndImportAvailability(long schoolId, AuthenticatedUser actor, boolean checkImportAvailability) {
+        if (actor.impersonatorId() != null || (actor.role() != UserRole.SUPER_ADMIN
+                && !Long.valueOf(schoolId).equals(actor.schoolId()))) {
+            throw new ForbiddenException("You do not have access to this school's imports.");
+        }
+        if (checkImportAvailability && (!enabled || (!allowedSchools.isBlank()
+                && java.util.Arrays.stream(allowedSchools.split(","))
+                .map(String::strip).noneMatch(Long.toString(schoolId)::equals)))) {
+            throw new ForbiddenException("Imports are disabled for this school.");
         }
         String status = jdbc.query("SELECT status FROM schools WHERE id = ?", (rs, n) -> rs.getString(1), schoolId)
                 .stream().findFirst().orElseThrow(() -> new ResourceNotFoundException("School not found."));

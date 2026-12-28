@@ -93,7 +93,6 @@ class OnboardingDraftServiceTest {
         when(userRepository.save(any())).thenAnswer(i -> i.getArgument(0));
         when(userSchoolRoleRepository.save(any())).thenAnswer(i -> i.getArgument(0));
         when(planRepository.findAllByStatus("ACTIVE")).thenReturn(Collections.emptyList());
-        when(planRepository.findAll()).thenReturn(Collections.emptyList());
 
         OnboardingActivationResponse result = draftService.activateSchool(101L);
 
@@ -247,7 +246,6 @@ class OnboardingDraftServiceTest {
         when(userRepository.save(any())).thenAnswer(i -> i.getArgument(0));
         when(userSchoolRoleRepository.save(any())).thenAnswer(i -> i.getArgument(0));
         when(planRepository.findAllByStatus("ACTIVE")).thenReturn(Collections.emptyList());
-        when(planRepository.findAll()).thenReturn(Collections.emptyList());
 
         OnboardingActivationResponse result = draftService.activateSchool(306L);
 
@@ -309,7 +307,6 @@ class OnboardingDraftServiceTest {
         when(userRepository.save(any())).thenAnswer(i -> i.getArgument(0));
         when(userSchoolRoleRepository.save(any())).thenAnswer(i -> i.getArgument(0));
         when(planRepository.findAllByStatus("ACTIVE")).thenReturn(Collections.emptyList());
-        when(planRepository.findAll()).thenReturn(Collections.emptyList());
         when(moduleRepository.findAllByStatus("ACTIVE")).thenReturn(List.of(studentsMod, inventoryMod));
         when(moduleAccessRepository.findBySchoolAndModule(any(), any())).thenReturn(Optional.empty());
         when(moduleAccessRepository.save(any())).thenAnswer(i -> i.getArgument(0));

@@ -64,8 +64,25 @@ class SchoolImportCsvTest {
 
         var withOptional = SchoolImportCsv.parse(new MockMultipartFile("file", "students.csv", "text/csv",
                 "admission_no,first_name,class_name,section_name\n0001,Asha,Grade 10,A\n".getBytes(StandardCharsets.UTF_8)), HEADERS, optional);
+        assertEquals("Asha", withOptional.rows().get(0).get("first_name"));
         assertEquals("Grade 10", withOptional.rows().get(0).get("class_name"));
         assertEquals("A", withOptional.rows().get(0).get("section_name"));
+    }
+
+    @Test
+    void rejectsScientificNotationIsbnAndAllowsLongTextUpTo1000Chars() {
+        var bookHeaders = List.of("isbn", "description");
+        var sciIsbn = new MockMultipartFile("file", "books.csv", "text/csv",
+                "isbn,description\n9.78E+12,Valid note\n".getBytes(StandardCharsets.UTF_8));
+        assertThrows(BadRequestException.class, () -> SchoolImportCsv.parse(sciIsbn, bookHeaders));
+
+        var okLong = new MockMultipartFile("file", "books.csv", "text/csv",
+                ("isbn,description\n9780141439518," + "D".repeat(1000) + "\n").getBytes(StandardCharsets.UTF_8));
+        assertEquals(1000, SchoolImportCsv.parse(okLong, bookHeaders).rows().get(0).get("description").length());
+
+        var tooLong = new MockMultipartFile("file", "books.csv", "text/csv",
+                ("isbn,description\n9780141439518," + "D".repeat(1001) + "\n").getBytes(StandardCharsets.UTF_8));
+        assertThrows(BadRequestException.class, () -> SchoolImportCsv.parse(tooLong, bookHeaders));
     }
 
     private SchoolImportCsv.Parsed parse(String csv) {

@@ -341,6 +341,7 @@ public class SuperAdminSchoolService {
         if (raw == null || raw.isBlank()) return "BASIC";
         String u = raw.trim().toUpperCase();
         if (u.contains("ENTERPRISE") || u.contains("PREMIUM")) return "ENTERPRISE";
+        if (u.equals("STANDARD") || u.equals("STANDARD PLAN")) return "BASIC";
         if (u.contains("PRO") || u.contains("ADVANCED") || u.contains("STANDARD") || u.contains("GROWTH")) return "PRO";
         if (u.contains("BASIC") || u.contains("ESSENTIAL") || u.contains("FREE") || u.contains("STARTER")) return "BASIC";
         return null;
@@ -348,15 +349,15 @@ public class SuperAdminSchoolService {
 
     private String canonicalPlanName(String planCode, String fallbackRaw) {
         if ("ENTERPRISE".equals(planCode)) return "Premium Plan";
-        if ("PRO".equals(planCode)) return "Advanced Plan";
-        if ("BASIC".equals(planCode)) return "Essential Plan";
-        return fallbackRaw != null && !fallbackRaw.isBlank() ? fallbackRaw : "Essential Plan";
+        if ("PRO".equals(planCode)) return "Professional Plan";
+        if ("BASIC".equals(planCode)) return "Standard Plan";
+        return fallbackRaw != null && !fallbackRaw.isBlank() ? fallbackRaw : "Standard Plan";
     }
 
     private int defaultMonthlyRateForPlan(String planCode) {
         if ("ENTERPRISE".equals(planCode)) return 30;
-        if ("PRO".equals(planCode)) return 20;
-        return 10;
+        if ("PRO".equals(planCode)) return 10;
+        return 8;
     }
 
     private String normalizeStatusForDisplay(String raw) {
