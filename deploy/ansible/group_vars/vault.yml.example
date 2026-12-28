@@ -1,0 +1,28 @@
+# Copy this file to group_vars/vault.yml, replace every placeholder with strong
+# randomly generated secrets, and immediately encrypt it with Ansible Vault:
+#
+#   cp group_vars/vault.yml.example group_vars/vault.yml
+#   $EDITOR group_vars/vault.yml
+#   ansible-vault encrypt group_vars/vault.yml
+#
+# Generate strong values locally on your Mac with:
+#   openssl rand -base64 36   # DB & backup passwords
+#   openssl rand -base64 48   # JWT signing secret (>= 32 chars required)
+
+vault_pg_admin_password: "CHANGE_ME_STRONG_PG_SUPERUSER_PASSWORD"
+vault_db_password: "CHANGE_ME_STRONG_SCHOOLY_APP_DB_PASSWORD"
+vault_jwt_secret: "CHANGE_ME_AT_LEAST_32_CHAR_RANDOM_JWT_SECRET"
+vault_backup_passphrase: "CHANGE_ME_STRONG_BACKUP_ENCRYPTION_PASSPHRASE"
+
+# AWS S3 credentials (for app file storage and/or off-server DB backups)
+vault_aws_access_key_id: ""
+vault_aws_secret_access_key: ""
+
+# Razorpay & BYOG encryption secrets
+vault_razorpay_key_id: ""
+vault_razorpay_key_secret: ""
+vault_razorpay_webhook_secret: ""
+vault_byog_encryption_key: ""
+
+# Optional Firebase Admin SDK service account JSON (single-line JSON string)
+vault_firebase_credentials_json: ""

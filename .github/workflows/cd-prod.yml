@@ -1,0 +1,97 @@
+name: Backend CD - Prod (Contabo VPS + PG16)
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+concurrency:
+  group: backend-cd-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy-prod:
+    name: Deploy & Verify Contabo Production Backend
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Check if automated Ansible secrets are configured
+        id: check_secrets
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          ANSIBLE_VAULT_PASSWORD: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
+        run: |
+          if [ -n "$VPS_SSH_KEY" ] && [ -n "$ANSIBLE_VAULT_PASSWORD" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "VPS_SSH_KEY and/or ANSIBLE_VAULT_PASSWORD secrets not configured."
+            echo "Skipping automated Ansible deploy; run manually from your Mac:"
+            echo "  cd deploy/ansible && ansible-playbook playbooks/deploy.yml --ask-vault-pass"
+          fi
+
+      - name: Install Ansible & deploy to Contabo VPS
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+          ANSIBLE_VAULT_PASSWORD: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ansible-core openssh-client
+
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/schooly_vps
+          chmod 600 ~/.ssh/schooly_vps
+
+          HOST="${VPS_HOST:-62.146.238.8}"
+          if [ -n "$VPS_SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+            chmod 644 ~/.ssh/known_hosts
+          else
+            ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          fi
+
+          VAULT_PASS_FILE="$(mktemp)"
+          trap 'rm -f "$VAULT_PASS_FILE" ~/.ssh/schooly_vps' EXIT
+          printf '%s\n' "$ANSIBLE_VAULT_PASSWORD" > "$VAULT_PASS_FILE"
+          chmod 600 "$VAULT_PASS_FILE"
+
+          cd deploy/ansible
+          ansible-playbook playbooks/deploy.yml --vault-password-file "$VAULT_PASS_FILE"
+
+      - name: Probe Production Health Endpoint
+        env:
+          PROD_API_URL: ${{ secrets.PROD_API_URL }}
+        run: |
+          BASE_URL="${PROD_API_URL:-https://api.dm-tech.in}"
+          HEALTH_URL="${BASE_URL%/}/actuator/health"
+          echo "Probing $HEALTH_URL..."
+
+          MAX_ATTEMPTS=10
+          ATTEMPT=1
+          SUCCESS=0
+
+          until [ $ATTEMPT -gt $MAX_ATTEMPTS ]; do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" -m 10 "$HEALTH_URL" || echo "failed")
+            echo "Attempt $ATTEMPT/$MAX_ATTEMPTS -> HTTP $STATUS"
+            if [ "$STATUS" = "200" ]; then
+              echo "Production backend is healthy at $HEALTH_URL!"
+              SUCCESS=1
+              break
+            fi
+            sleep 10
+            ATTEMPT=$((ATTEMPT + 1))
+          done
+
+          if [ $SUCCESS -ne 1 ]; then
+            echo "::warning ::Production health check ($HEALTH_URL) did not return HTTP 200."
+          fi

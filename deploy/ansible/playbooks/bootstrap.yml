@@ -1,9 +1,17 @@
 ---
-- name: Bootstrap Ubuntu/Debian VPS for Schooly
+- name: Bootstrap Contabo Ubuntu 24.04 LTS VPS for Schooly Production (Root Administration)
   hosts: schooly_vps
-  become: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
 
   tasks:
+    - name: Verify Ansible is connected as root
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['user_id'] == 'root'
+        fail_msg: "This playbook expects root SSH administration (ansible_user=root)."
+
     - name: Update apt cache and install base packages
       ansible.builtin.apt:
         name:
@@ -16,30 +24,56 @@
           - ufw
           - fail2ban
           - postgresql-client
+          - jq
+          - unzip
         state: present
         update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install AWS CLI v2 for off-server S3 backups (Ubuntu 24.04 compatible)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        ARCH="$(uname -m)"
+        if [ "$ARCH" = "aarch64" ]; then
+          AWS_ARCH="aarch64"
+        else
+          AWS_ARCH="x86_64"
+        fi
+        TMP_DIR="$(mktemp -d)"
+        trap 'rm -rf "$TMP_DIR"' EXIT
+        curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-${AWS_ARCH}.zip" -o "${TMP_DIR}/awscliv2.zip"
+        unzip -q "${TMP_DIR}/awscliv2.zip" -d "$TMP_DIR"
+        "${TMP_DIR}/aws/install" --update
+      args:
+        executable: /bin/bash
+        creates: /usr/local/bin/aws
 
     - name: Ensure /etc/apt/keyrings directory exists
       ansible.builtin.file:
         path: /etc/apt/keyrings
         state: directory
+        owner: root
+        group: root
         mode: "0755"
 
     - name: Add Docker official GPG key
       ansible.builtin.get_url:
-        url: https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg
+        url: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/gpg"
         dest: /etc/apt/keyrings/docker.asc
+        owner: root
+        group: root
         mode: "0644"
 
-    - name: Add Docker apt repository
-      ansible.builtin.apt_repository:
-        repo: >-
-          deb [arch={{ 'amd64' if ansible_architecture == 'x86_64' else 'arm64' }}
-          signed-by=/etc/apt/keyrings/docker.asc]
-          https://download.docker.com/linux/{{ ansible_distribution | lower }}
-          {{ ansible_distribution_release }} stable
+    - name: Add Docker apt repository (DEB822 format for Ubuntu 24.04+)
+      ansible.builtin.deb822_repository:
+        name: docker
+        types: [deb]
+        uris: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}"
+        suites: ["{{ ansible_facts['distribution_release'] }}"]
+        components: [stable]
+        architectures: ["{{ 'amd64' if ansible_facts['architecture'] == 'x86_64' else 'arm64' }}"]
+        signed_by: /etc/apt/keyrings/docker.asc
         state: present
-        filename: docker
 
     - name: Install Docker Engine and Docker Compose v2 plugin
       ansible.builtin.apt:
@@ -58,45 +92,64 @@
         enabled: true
         state: started
 
-    - name: Enable and start fail2ban
+    - name: Configure Fail2ban sshd jail (does not alter SSH daemon config)
+      ansible.builtin.copy:
+        dest: /etc/fail2ban/jail.d/sshd.local
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [sshd]
+          enabled = true
+          port = {{ ssh_port | default(22) }}
+          maxretry = 5
+          findtime = 10m
+          bantime = 1h
+      notify: Restart fail2ban
+
+    - name: Enable and start Fail2ban service
       ansible.builtin.systemd:
         name: fail2ban
         enabled: true
         state: started
 
-    - name: Configure UFW firewall rules
-      community.general.ufw:
-        rule: allow
-        port: "{{ item.port }}"
-        proto: "{{ item.proto }}"
-      loop:
-        - { port: "22", proto: "tcp" }
-        - { port: "80", proto: "tcp" }
-        - { port: "443", proto: "tcp" }
-        - { port: "443", proto: "udp" }
-      ignore_errors: true
-      register: ufw_community_result
-
-    - name: Configure UFW via CLI fallback if community.general is not installed
+    - name: Configure UFW rules (allow 22/tcp, 80/tcp, 443/tcp, 443/udp; block public 5432/tcp)
       ansible.builtin.shell: |
-        ufw allow 22/tcp
-        ufw allow 80/tcp
-        ufw allow 443/tcp
-        ufw allow 443/udp
-        ufw --force enable
-      when: ufw_community_result is failed
+        set -euo pipefail
+        BEFORE="$(ufw status verbose || true)"
+        ufw default deny incoming >/dev/null
+        ufw default allow outgoing >/dev/null
+        ufw allow {{ ssh_port | default(22) }}/tcp >/dev/null
+        ufw allow 80/tcp >/dev/null
+        ufw allow 443/tcp >/dev/null
+        ufw allow 443/udp >/dev/null
+        ufw deny 5432/tcp >/dev/null
+        ufw --force enable >/dev/null
+        AFTER="$(ufw status verbose)"
+        if [ "$BEFORE" != "$AFTER" ]; then
+          echo "UFW_CHANGED"
+        fi
+      args:
+        executable: /bin/bash
+      register: ufw_apply
+      changed_when: "'UFW_CHANGED' in ufw_apply.stdout"
 
-    - name: Ensure UFW is enabled
-      ansible.builtin.command: ufw --force enable
-      changed_when: false
-
-    - name: Create Schooly application directories
+    - name: Create /opt/schooly and required subdirectories
       ansible.builtin.file:
-        path: "{{ item }}"
+        path: "{{ item.path }}"
         state: directory
-        owner: "{{ deploy_user }}"
-        group: "{{ deploy_user }}"
-        mode: "0755"
+        owner: "{{ deploy_user | default('root') }}"
+        group: "{{ deploy_user | default('root') }}"
+        mode: "{{ item.mode }}"
       loop:
-        - "{{ app_root }}"
-        - "{{ app_root }}/config"
+        - { path: "{{ app_root }}", mode: "0755" }
+        - { path: "{{ app_root }}/config", mode: "0700" }
+        - { path: "{{ app_root }}/backups", mode: "0700" }
+        - { path: "{{ app_root }}/postgres-init", mode: "0755" }
+        - { path: "{{ app_root }}/scripts", mode: "0750" }
+
+  handlers:
+    - name: Restart fail2ban
+      ansible.builtin.systemd:
+        name: fail2ban
+        state: restarted

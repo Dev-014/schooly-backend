@@ -1,36 +1,70 @@
+# Managed by Ansible - Production stack for Contabo VPS (4 vCPU / 8 GB RAM)
+# Frontend remains on Vercel. PostgreSQL 16 has NO public port mapping.
+# IMPORTANT: Never run 'docker compose down -v' against this stack.
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: schooly-postgres
+    restart: unless-stopped
+    env_file:
+      - {{ app_root }}/config/postgres.env
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers={{ pg_shared_buffers | default('512MB') }}"
+      - "-c"
+      - "effective_cache_size={{ pg_effective_cache_size | default('1536MB') }}"
+      - "-c"
+      - "work_mem={{ pg_work_mem | default('8MB') }}"
+      - "-c"
+      - "maintenance_work_mem={{ pg_maintenance_work_mem | default('128MB') }}"
+      - "-c"
+      - "max_connections={{ pg_max_connections | default(60) }}"
+      - "-c"
+      - "password_encryption=scram-sha-256"
+    volumes:
+      - schooly_pgdata:/var/lib/postgresql/data
+      - {{ app_root }}/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U {{ pg_admin_user | default('postgres') }} -d {{ pg_db_name | default('schooly_db') }}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "{{ pg_cpu_limit | default('1.5') }}"
+          memory: "{{ pg_memory_limit | default('2g') }}"
+    networks:
+      - schooly_net
+
   backend:
+    image: schooly-backend:{{ active_image_tag }}
     build:
       context: {{ app_root }}/schooly-backend
       dockerfile: Dockerfile
     container_name: schooly-backend
     restart: unless-stopped
+    stop_grace_period: 25s
     env_file:
       - {{ app_root }}/config/backend.env
     volumes:
       - backend_uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health >/dev/null || exit 1"]
       interval: 15s
       timeout: 5s
-      retries: 10
-      start_period: 45s
-    networks:
-      - schooly_net
-
-  frontend:
-    build:
-      context: {{ app_root }}/schooly-web
-      dockerfile: Dockerfile
-      args:
-        VITE_API_BASE_URL: "{{ vite_api_base_url | default('') }}"
-        VITE_USE_MOCK_API: "false"
-        VITE_APP_ENV: "production"
-    container_name: schooly-web
-    restart: unless-stopped
-    depends_on:
-      backend:
-        condition: service_healthy
+      retries: 12
+      start_period: 50s
+    deploy:
+      resources:
+        limits:
+          cpus: "{{ backend_cpu_limit | default('2.0') }}"
+          memory: "{{ backend_memory_limit | default('3g') }}"
     networks:
       - schooly_net
 
@@ -47,16 +81,27 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      - frontend
-      - backend
+      backend:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "{{ caddy_cpu_limit | default('0.5') }}"
+          memory: "{{ caddy_memory_limit | default('256m') }}"
     networks:
       - schooly_net
 
 volumes:
+  schooly_pgdata:
+    name: schooly_pgdata
   caddy_data:
+    name: schooly_caddy_data
   caddy_config:
+    name: schooly_caddy_config
   backend_uploads:
+    name: schooly_backend_uploads
 
 networks:
   schooly_net:
+    name: schooly_net
     driver: bridge

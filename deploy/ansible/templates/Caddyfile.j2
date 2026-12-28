@@ -1,15 +1,16 @@
-{% if caddy_tls_email | default('') | length > 0 %}
+{% if (caddy_tls_email | default('') | length > 0) and ('REPLACE_WITH' not in (caddy_tls_email | default(''))) %}
 {
 	email {{ caddy_tls_email }}
 }
 {% endif %}
 
-{{ app_domain }} {
+{{ api_domain }} {
 	encode gzip zstd
 
-	# Proxy backend API, auth, onboarding, parent portal, and health routes
+	# Proxy backend API, auth, onboarding, import, parent portal, and health routes.
+	# Frontend remains hosted on Vercel and calls https://{{ api_domain }}.
 	@backend_paths {
-		path /api/* /auth/* /onboarding/* /parent/* /health
+		path /api/* /auth/* /onboarding/* /import/* /parent/* /health
 	}
 
 	handle @backend_paths {
@@ -20,14 +21,15 @@
 		}
 	}
 
-	# Everything else goes to the React SPA (Nginx)
 	handle {
-		reverse_proxy frontend:80
+		respond "Not Found" 404
 	}
 
 	header {
 		X-Content-Type-Options "nosniff"
-		X-Frame-Options "SAMEORIGIN"
 		Referrer-Policy "strict-origin-when-cross-origin"
+{% if api_domain != ':80' %}
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+{% endif %}
 	}
 }

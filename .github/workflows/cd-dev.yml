@@ -1,0 +1,62 @@
+name: Backend CD - Dev (Render + Neon)
+
+on:
+  push:
+    branches:
+      - dev
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+concurrency:
+  group: backend-cd-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy-dev:
+    name: Deploy & Verify Render Dev Backend
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Trigger Render Dev Deploy Hook (if configured)
+        env:
+          RENDER_HOOK: ${{ secrets.RENDER_DEV_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_HOOK" ]; then
+            echo "RENDER_DEV_DEPLOY_HOOK_URL secret is not set."
+            echo "Ensure Render Dashboard -> Settings -> Branch is set to 'dev' for auto-deploy."
+          else
+            echo "Triggering Render Dev deploy hook..."
+            curl -fsS -X POST "$RENDER_HOOK"
+            echo ""
+            echo "Render deploy triggered successfully."
+          fi
+
+      - name: Probe Render Dev Health Endpoint
+        env:
+          DEV_API_URL: ${{ secrets.RENDER_DEV_API_URL }}
+        run: |
+          BASE_URL="${DEV_API_URL:-https://schooly-backend-2pky.onrender.com}"
+          HEALTH_URL="${BASE_URL%/}/actuator/health"
+          echo "Waiting 20s before probing $HEALTH_URL..."
+          sleep 20
+
+          MAX_ATTEMPTS=12
+          ATTEMPT=1
+          SUCCESS=0
+
+          until [ $ATTEMPT -gt $MAX_ATTEMPTS ]; do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" -m 15 "$HEALTH_URL" || echo "failed")
+            echo "Attempt $ATTEMPT/$MAX_ATTEMPTS -> HTTP $STATUS"
+            if [ "$STATUS" = "200" ]; then
+              echo "Dev backend is healthy on Render!"
+              SUCCESS=1
+              break
+            fi
+            sleep 15
+            ATTEMPT=$((ATTEMPT + 1))
+          done
+
+          if [ $SUCCESS -ne 1 ]; then
+            echo "::warning ::Render Dev health check ($HEALTH_URL) did not return HTTP 200 in time (may still be building or cold-starting)."
+          fi

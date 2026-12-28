@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Daily encrypted PostgreSQL 16 logical backup with integrity verification & optional S3 off-site sync.
+# NOTE: Backups must NOT be considered operational until a full restore test has succeeded.
+set -euo pipefail
+umask 077
+
+ENV_FILE="{{ app_root }}/config/backup.env"
+if [[ ! -f "$ENV_FILE" ]]; then
+  echo "[ERROR] Missing $ENV_FILE" >&2
+  exit 1
+fi
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+
+mkdir -p "$BACKUP_DIR"
+TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+RAW_DUMP="${BACKUP_DIR}/${PG_DB_NAME}_${TIMESTAMP}.dump"
+ENC_DUMP="${RAW_DUMP}.gpg"
+SHA_FILE="${ENC_DUMP}.sha256"
+
+cleanup_raw() {
+  rm -f "$RAW_DUMP"
+}
+trap cleanup_raw EXIT
+
+echo "[INFO] Starting pg_dump for database '${PG_DB_NAME}' at ${TIMESTAMP}..."
+docker exec "$PG_CONTAINER" /bin/sh -eu -c \
+  'export PGPASSWORD="$POSTGRES_PASSWORD"; exec pg_dump --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --format=custom --compress=6 --no-owner --no-privileges' > "$RAW_DUMP"
+
+if [[ ! -s "$RAW_DUMP" ]]; then
+  echo "[ERROR] Dump file is empty: $RAW_DUMP" >&2
+  exit 1
+fi
+
+# Verify custom-format archive TOC integrity before encrypting
+echo "[INFO] Verifying pg_dump archive table-of-contents integrity..."
+TOC_OUTPUT="$(docker exec -i "$PG_CONTAINER" pg_restore --list < "$RAW_DUMP")"
+TOC_COUNT="$(printf '%s\n' "$TOC_OUTPUT" | grep -cv '^;' || true)"
+if [[ "${TOC_COUNT:-0}" -lt 1 ]]; then
+  echo "[ERROR] Backup integrity check failed (TOC entries=${TOC_COUNT})" >&2
+  exit 1
+fi
+
+echo "[INFO] Encrypting dump with AES-256 (GPG symmetric)..."
+gpg --batch --yes --symmetric \
+  --cipher-algo AES256 \
+  --digest-algo SHA256 \
+  --passphrase-fd 3 \
+  --output "$ENC_DUMP" \
+  "$RAW_DUMP" 3<<<"$BACKUP_PASSPHRASE"
+
+rm -f "$RAW_DUMP"
+sha256sum "$ENC_DUMP" > "$SHA_FILE"
+
+# Also back up persistent local uploads volume when present (encrypted with same Vault passphrase)
+UPLOADS_VOL="schooly_backend_uploads"
+ENC_UPLOADS="${BACKUP_DIR}/uploads_${TIMESTAMP}.tar.gz.gpg"
+UPLOADS_SHA="${ENC_UPLOADS}.sha256"
+if docker volume inspect "$UPLOADS_VOL" >/dev/null 2>&1; then
+  RAW_UPLOADS="${BACKUP_DIR}/uploads_${TIMESTAMP}.tar.gz"
+  docker run --rm -v "${UPLOADS_VOL}:/source:ro" alpine:3.20 tar -czf - -C /source . > "$RAW_UPLOADS"
+  gpg --batch --yes --symmetric \
+    --cipher-algo AES256 \
+    --digest-algo SHA256 \
+    --passphrase-fd 3 \
+    --output "$ENC_UPLOADS" \
+    "$RAW_UPLOADS" 3<<<"$BACKUP_PASSPHRASE"
+  rm -f "$RAW_UPLOADS"
+  sha256sum "$ENC_UPLOADS" > "$UPLOADS_SHA"
+fi
+
+if [[ -n "${BACKUP_S3_URI:-}" ]]; then
+  if ! command -v aws >/dev/null 2>&1; then
+    echo "[ERROR] BACKUP_S3_URI is configured, but 'aws' CLI is not installed." >&2
+    exit 1
+  fi
+  echo "[INFO] Uploading encrypted backup and checksum to ${BACKUP_S3_URI%/}/..."
+  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION
+  aws s3 cp "$ENC_DUMP" "${BACKUP_S3_URI%/}/$(basename "$ENC_DUMP")" --only-show-errors
+  aws s3 cp "$SHA_FILE" "${BACKUP_S3_URI%/}/$(basename "$SHA_FILE")" --only-show-errors
+  if [[ -f "$ENC_UPLOADS" ]]; then
+    aws s3 cp "$ENC_UPLOADS" "${BACKUP_S3_URI%/}/$(basename "$ENC_UPLOADS")" --only-show-errors
+    aws s3 cp "$UPLOADS_SHA" "${BACKUP_S3_URI%/}/$(basename "$UPLOADS_SHA")" --only-show-errors
+  fi
+fi
+
+echo "[INFO] Pruning local backups older than ${BACKUP_RETENTION_DAYS} days..."
+find "$BACKUP_DIR" -maxdepth 1 -type f \( -name "*.dump.gpg" -o -name "*.dump.gpg.sha256" -o -name "*.tar.gz.gpg" -o -name "*.tar.gz.gpg.sha256" \) -mtime +"$BACKUP_RETENTION_DAYS" -delete
+
+echo "[OK] Backup completed: $ENC_DUMP (TOC objects: $TOC_COUNT)"

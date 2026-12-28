@@ -1,0 +1,76 @@
+---
+- name: Roll Back Schooly Backend to Previous Versioned Docker Image
+  hosts: schooly_vps
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../group_vars/vault.yml
+
+  tasks:
+    - name: Check for saved previous_image_tag file when target_image_tag is not passed
+      ansible.builtin.stat:
+        path: "{{ app_root }}/config/previous_image_tag"
+      register: prev_tag_stat
+      when: target_image_tag is not defined
+
+    - name: Fail if neither target_image_tag nor previous_image_tag exists
+      ansible.builtin.fail:
+        msg: >-
+          No rollback tag found. Pass explicit '-e target_image_tag=<tag>' or ensure
+          {{ app_root }}/config/previous_image_tag exists.
+      when:
+        - target_image_tag is not defined
+        - not prev_tag_stat.stat.exists
+
+    - name: Read saved previous_image_tag
+      ansible.builtin.slurp:
+        src: "{{ app_root }}/config/previous_image_tag"
+      register: prev_tag_raw
+      when: target_image_tag is not defined
+
+    - name: Resolve active_image_tag for rollback
+      ansible.builtin.set_fact:
+        active_image_tag: "{{ target_image_tag | default(prev_tag_raw.content | b64decode | trim) }}"
+
+    - name: Verify target Docker image exists locally on VPS
+      ansible.builtin.command:
+        cmd: "docker image inspect schooly-backend:{{ active_image_tag }}"
+      changed_when: false
+
+    - name: Re-render docker-compose.yml with rollback image tag
+      ansible.builtin.template:
+        src: "../templates/docker-compose.prod.yml.j2"
+        dest: "{{ app_root }}/docker-compose.yml"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0644"
+
+    - name: Recreate backend container using rollback image (PostgreSQL untouched)
+      ansible.builtin.command:
+        cmd: "docker compose -f {{ app_root }}/docker-compose.yml up -d --no-deps --no-build backend"
+
+    - name: Wait for rolled-back backend container to report healthy
+      ansible.builtin.command:
+        cmd: >-
+          docker inspect --format='{{ "{{" }}.State.Health.Status{{ "}}" }}' schooly-backend
+      register: rollback_health
+      until: rollback_health.stdout | trim == "healthy"
+      retries: 20
+      delay: 5
+      changed_when: false
+
+    - name: Verify /health through Caddy
+      ansible.builtin.uri:
+        url: "{{ 'http://127.0.0.1/health' if api_domain == ':80' else 'https://' + api_domain + '/health' }}"
+        validate_certs: "{{ api_domain != ':80' }}"
+        status_code: 200
+      retries: 6
+      delay: 5
+
+    - name: Update current_image_tag marker
+      ansible.builtin.copy:
+        dest: "{{ app_root }}/config/current_image_tag"
+        content: "{{ active_image_tag }}\n"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0600"

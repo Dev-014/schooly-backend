@@ -51,9 +51,12 @@ public class SuperAdminSchoolController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<ApiResponse<Void>> deleteSchool(@PathVariable Long id) {
-        schoolService.deleteSchool(id);
-        return ResponseEntity.ok(ApiResponse.success(null, "School deleted successfully"));
+    public ResponseEntity<ApiResponse<Void>> deleteSchool(
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "false") boolean hard) {
+        schoolService.deleteSchool(id, hard);
+        String message = hard ? "School permanently deleted" : "School soft deleted successfully";
+        return ResponseEntity.ok(ApiResponse.success(null, message));
     }
 
     @GetMapping("/{id}/subscription")

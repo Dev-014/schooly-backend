@@ -195,20 +195,23 @@ class AuthServiceTest {
     }
 
     @Test
-    void loginOrSignup_newUser_createsUserAndReturnsEmptySchools() {
-        User newUser = new User();
-        newUser.setId(100L);
-        newUser.setPhone("1234567890");
-        newUser.setStatus("ACTIVE");
-
+    void loginOrSignup_unknownPhone_throwsUnauthorizedAndDoesNotCreateUser() {
         when(userRepository.findByPhone("1234567890")).thenReturn(Optional.empty());
-        when(userRepository.save(any(User.class))).thenReturn(newUser);
-        when(userRoleMappingRepository.findByUserIdAndIsActiveTrue(100L)).thenReturn(List.of());
+        when(studentRepository.findByGuardianPhone("1234567890")).thenReturn(List.of());
 
-        var response = authService.loginOrSignup("1234567890");
-        assertNotNull(response);
-        assertEquals(100L, response.id());
-        assertTrue(response.newlyCreated());
-        assertTrue(response.schools().isEmpty());
+        assertThrows(UnauthorizedException.class, () -> authService.loginOrSignup("1234567890"));
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void loginOrSignup_inactiveUser_throwsUnauthorized() {
+        User inactiveUser = new User();
+        inactiveUser.setId(101L);
+        inactiveUser.setPhone("1234567891");
+        inactiveUser.setStatus("INACTIVE");
+
+        when(userRepository.findByPhone("1234567891")).thenReturn(Optional.of(inactiveUser));
+
+        assertThrows(UnauthorizedException.class, () -> authService.loginOrSignup("1234567891"));
     }
 }

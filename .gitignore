@@ -73,15 +73,47 @@ Thumbs.db
 
 ### Local Environment Configs ###
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 *.local.properties
 application-local.properties
+application-local.yml
+application-local.yaml
+application-secret*.properties
+application-secret*.yml
+
+### Keys, Certificates & Cloud Credentials ###
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*firebase-adminsdk*.json
+*service-account*.json
+*credentials*.json
+id_rsa
+id_rsa.pub
+id_ed25519
+id_ed25519.pub
 
 ### Deployment / AWS & Ansible ###
 deploy/aws/ecs-taskdef.generated.json
 deploy/ansible/inventory/hosts.ini
 deploy/ansible/group_vars/all.yml
+deploy/ansible/group_vars/vault.yml
+deploy/ansible/group_vars/vault.yml.*
+!deploy/ansible/group_vars/vault.yml.example
+deploy/ansible/.vault_pass
+deploy/ansible/.vault_pass*
+*.vault_pass
+
+### Backups & Database Dumps ###
+*.dump
+*.sql.gz
+*.sql.gpg
+*.sql.bak
+*.backup
 
 ### Others ###
 HELP.md
@@ -90,7 +122,6 @@ HELP.md
 *.diff
 *.patch
 cookies.txt
-*.dump
 scripts/scratch/
 uploads/
 graphify-out/

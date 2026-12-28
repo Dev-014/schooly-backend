@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Controlled PostgreSQL 16 restore script for Schooly on Contabo VPS.
+# Usage:
+#   {{ app_root }}/scripts/restore-postgres.sh --confirm-restore /opt/schooly/backups/schooly_db_<TS>.dump.gpg
+#   {{ app_root }}/scripts/restore-postgres.sh --from-s3 s3://bucket/path/schooly_db_<TS>.dump.gpg --confirm-restore
+set -euo pipefail
+umask 077
+
+ENV_FILE="{{ app_root }}/config/backup.env"
+COMPOSE_FILE="{{ app_root }}/docker-compose.yml"
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+
+S3_SOURCE=""
+ENC_FILE=""
+CONFIRMED="false"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --from-s3)
+      S3_SOURCE="$2"
+      shift 2
+      ;;
+    --confirm-restore)
+      CONFIRMED="true"
+      if [[ $# -ge 2 && "${2:-}" != --* ]]; then
+        ENC_FILE="$2"
+        shift 2
+      else
+        shift 1
+      fi
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ "$CONFIRMED" != "true" ]]; then
+  echo "Refusing to restore without --confirm-restore flag." >&2
+  exit 1
+fi
+
+WORK_DIR="$(mktemp -d "${BACKUP_DIR}/restore.XXXXXX")"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+if [[ -n "$S3_SOURCE" ]]; then
+  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION
+  ENC_FILE="${WORK_DIR}/$(basename "$S3_SOURCE")"
+  echo "[INFO] Downloading encrypted archive from ${S3_SOURCE}..."
+  aws s3 cp "$S3_SOURCE" "$ENC_FILE"
+  aws s3 cp "${S3_SOURCE}.sha256" "${ENC_FILE}.sha256" || true
+fi
+
+if [[ -z "$ENC_FILE" || ! -f "$ENC_FILE" ]]; then
+  echo "[ERROR] Encrypted backup file not found: ${ENC_FILE:-<empty>}" >&2
+  exit 1
+fi
+
+if [[ -f "${ENC_FILE}.sha256" ]]; then
+  echo "[INFO] Verifying SHA-256 checksum..."
+  (cd "$(dirname "$ENC_FILE")" && sha256sum --check "$(basename "${ENC_FILE}.sha256")")
+fi
+
+DEC_DUMP="${WORK_DIR}/restore.dump"
+echo "[INFO] Decrypting archive..."
+gpg --batch --yes --decrypt \
+  --passphrase-fd 3 \
+  --output "$DEC_DUMP" \
+  "$ENC_FILE" 3<<<"$BACKUP_PASSPHRASE"
+
+echo "[INFO] Validating archive table of contents before modifying database..."
+docker exec -i "$PG_CONTAINER" pg_restore --list < "$DEC_DUMP" >/dev/null
+
+echo "[INFO] Stopping schooly-backend container during database restore..."
+docker compose -f "$COMPOSE_FILE" stop backend
+
+echo "[INFO] Terminating remaining client sessions on ${PG_DB_NAME}..."
+docker exec "$PG_CONTAINER" /bin/sh -eu -c \
+  'export PGPASSWORD="$POSTGRES_PASSWORD"; exec psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '\''$POSTGRES_DB'\'' AND pid <> pg_backend_pid();"' >/dev/null
+
+echo "[INFO] Restoring archive into ${PG_DB_NAME}..."
+docker exec -i "$PG_CONTAINER" /bin/sh -eu -c \
+  'export PGPASSWORD="$POSTGRES_PASSWORD"; exec pg_restore --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --clean --if-exists --no-owner --no-privileges --exit-on-error' < "$DEC_DUMP"
+
+echo "[INFO] Re-applying least-privilege grants for '${APP_DB_USER}'..."
+docker exec "$PG_CONTAINER" /bin/sh /docker-entrypoint-initdb.d/01-init-app-role.sh
+
+echo "[INFO] Starting schooly-backend and waiting for /health..."
+docker compose -f "$COMPOSE_FILE" start backend
+for _ in $(seq 1 24); do
+  STATUS="$(docker inspect --format='{{ "{{" }}.State.Health.Status{{ "}}" }}' schooly-backend 2>/dev/null || echo starting)"
+  if [[ "$STATUS" == "healthy" ]]; then
+    echo "[OK] Restore succeeded and schooly-backend is healthy."
+    exit 0
+  fi
+  sleep 5
+done
+
+echo "[ERROR] Database restored, but schooly-backend did not report healthy within 120s. Check 'docker logs schooly-backend'." >&2
+exit 1

@@ -1,31 +1,85 @@
 ---
-- name: Deploy Schooly Backend, Frontend, and Caddy Reverse Proxy
+- name: Deploy Schooly Backend, Private PostgreSQL 16, and Caddy 2.9 on Contabo VPS
   hosts: schooly_vps
-  become: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../group_vars/vault.yml
 
   tasks:
-    - name: Validate required production secrets are set
+    - name: Pre-deployment validation of required variables and Vault secrets
       ansible.builtin.assert:
         that:
+          - api_domain is defined
+          - api_domain | length > 0
+          - "'yourdomain.com' not in api_domain"
+          - "'REPLACE_WITH' not in api_domain"
+          - repo_url_backend is defined
+          - "'YOUR_ORG' not in repo_url_backend"
+          - "'REPLACE_WITH' not in repo_url_backend"
+          - app_cors_allowed_origins is defined
+          - "'REPLACE_WITH' not in app_cors_allowed_origins"
+          - pg_admin_password is defined
+          - "'CHANGE_ME' not in pg_admin_password"
+          - pg_admin_password | length >= 16
           - db_password is defined
           - "'CHANGE_ME' not in db_password"
+          - db_password | length >= 16
+          - pg_admin_password != db_password
           - jwt_secret is defined
           - "'CHANGE_ME' not in jwt_secret"
           - jwt_secret | length >= 32
+          - backup_passphrase is defined
+          - "'CHANGE_ME' not in backup_passphrase"
+          - backup_passphrase | length >= 16
+          - storage_provider in ['local', 's3']
+          - "(storage_provider != 's3') or ((aws_s3_bucket | default('') | length > 0) and ('REPLACE_WITH' not in (aws_s3_bucket | default(''))) and (aws_access_key_id | default('') | length > 0) and (aws_secret_access_key | default('') | length > 0))"
         fail_msg: >-
-          Please configure real db_password and jwt_secret (>= 32 chars) in
-          deploy/ansible/group_vars/all.yml before deploying.
+          Pre-deployment validation failed. Replace all REPLACE_WITH_* placeholders in
+          group_vars/all.yml (api_domain, repo_url_backend, app_cors_allowed_origins, and S3
+          settings if storage_provider='s3') and supply distinct strong secrets in
+          Ansible-Vault-encrypted group_vars/vault.yml.
 
-    - name: Ensure application directories exist
+    - name: Check free disk space on VPS (>= 5 GiB required before Docker build)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        AVAIL_KB=$(df -Pk / | awk 'NR==2 {print $4}')
+        if [ "$AVAIL_KB" -lt 5242880 ]; then
+          echo "Insufficient free disk space (${AVAIL_KB} KB < 5 GiB)" >&2
+          exit 1
+        fi
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Ensure Schooly directory hierarchy exists with restrictive modes
       ansible.builtin.file:
-        path: "{{ item }}"
+        path: "{{ item.path }}"
         state: directory
         owner: "{{ deploy_user }}"
         group: "{{ deploy_user }}"
-        mode: "0755"
+        mode: "{{ item.mode }}"
       loop:
-        - "{{ app_root }}"
-        - "{{ app_root }}/config"
+        - { path: "{{ app_root }}", mode: "0755" }
+        - { path: "{{ app_root }}/config", mode: "0700" }
+        - { path: "{{ app_root }}/backups", mode: "0700" }
+        - { path: "{{ app_root }}/postgres-init", mode: "0755" }
+        - { path: "{{ app_root }}/scripts", mode: "0750" }
+
+    - name: Record currently running backend image tag for safe rollback
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if docker ps -a --format '{{ "{{" }}.Names{{ "}}" }}' | grep -qx 'schooly-backend'; then
+          CURRENT_IMG="$(docker inspect --format='{{ "{{" }}.Config.Image{{ "}}" }}' schooly-backend || true)"
+          CURRENT_TAG="${CURRENT_IMG#schooly-backend:}"
+          if [ -n "$CURRENT_TAG" ] && [ "$CURRENT_TAG" != "$CURRENT_IMG" ]; then
+            echo "$CURRENT_TAG" > "{{ app_root }}/config/previous_image_tag"
+            chmod 0600 "{{ app_root }}/config/previous_image_tag"
+          fi
+        fi
+      args:
+        executable: /bin/bash
+      changed_when: false
 
     - name: Clone or update schooly-backend repository
       ansible.builtin.git:
@@ -34,71 +88,201 @@
         version: "{{ branch_backend }}"
         force: true
 
-    - name: Clone or update schooly-web repository
-      ansible.builtin.git:
-        repo: "{{ repo_url_web }}"
-        dest: "{{ app_root }}/schooly-web"
-        version: "{{ branch_web }}"
-        force: true
+    - name: Resolve git commit short SHA for versioned Docker image tag
+      ansible.builtin.command:
+        cmd: git rev-parse --short=12 HEAD
+        chdir: "{{ app_root }}/schooly-backend"
+      register: git_sha
+      changed_when: false
 
-    - name: Render backend production environment file
+    - name: Set active_image_tag fact
+      ansible.builtin.set_fact:
+        active_image_tag: "{{ image_tag | default(git_sha.stdout | trim) }}"
+
+    - name: Render secret environment files (mode 0600)
       ansible.builtin.template:
-        src: ../templates/backend.env.j2
-        dest: "{{ app_root }}/config/backend.env"
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
         owner: "{{ deploy_user }}"
         group: "{{ deploy_user }}"
         mode: "0600"
-
-    - name: Render Caddyfile
-      ansible.builtin.template:
-        src: ../templates/Caddyfile.j2
-        dest: "{{ app_root }}/config/Caddyfile"
-        owner: "{{ deploy_user }}"
-        group: "{{ deploy_user }}"
-        mode: "0644"
-
-    - name: Render production docker-compose.yml
-      ansible.builtin.template:
-        src: ../templates/docker-compose.prod.yml.j2
-        dest: "{{ app_root }}/docker-compose.yml"
-        owner: "{{ deploy_user }}"
-        group: "{{ deploy_user }}"
-        mode: "0644"
-
-    - name: Verify external PostgreSQL connectivity before starting containers
-      ansible.builtin.shell: |
-        set -euo pipefail
-        PG_CONN="{{ db_url | regex_replace('^jdbc:', '') }}"
-        PGPASSWORD="{{ db_password }}" psql "$PG_CONN" -U "{{ db_username }}" -c "SELECT 1;" >/dev/null
-      args:
-        executable: /bin/bash
-      changed_when: false
+      loop:
+        - { src: "../templates/postgres.env.j2", dest: "{{ app_root }}/config/postgres.env" }
+        - { src: "../templates/backend.env.j2", dest: "{{ app_root }}/config/backend.env" }
+        - { src: "../templates/backup.env.j2", dest: "{{ app_root }}/config/backup.env" }
       no_log: true
 
-    - name: Build and start Schooly stack with Docker Compose
-      ansible.builtin.command:
-        cmd: docker compose -f {{ app_root }}/docker-compose.yml up -d --build --remove-orphans
-      register: compose_up
+    - name: Render PostgreSQL initialization script (mode 0755, no secrets inside)
+      ansible.builtin.template:
+        src: "../templates/init-db.sh.j2"
+        dest: "{{ app_root }}/postgres-init/01-init-app-role.sh"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0755"
 
-    - name: Wait for backend container to report healthy
+    - name: Render backup & restore scripts (mode 0750)
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0750"
+      loop:
+        - { src: "../templates/backup-postgres.sh.j2", dest: "{{ app_root }}/scripts/backup-postgres.sh" }
+        - { src: "../templates/restore-postgres.sh.j2", dest: "{{ app_root }}/scripts/restore-postgres.sh" }
+
+    - name: Render Caddyfile and production docker-compose.yml
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0644"
+      loop:
+        - { src: "../templates/Caddyfile.j2", dest: "{{ app_root }}/config/Caddyfile" }
+        - { src: "../templates/docker-compose.prod.yml.j2", dest: "{{ app_root }}/docker-compose.yml" }
+
+    - name: Validate rendered Docker Compose file syntax before touching containers
       ansible.builtin.command:
-        cmd: docker inspect --format='{{ "{{" }}.State.Health.Status{{ "}}" }}' schooly-backend
-      register: backend_health
-      until: backend_health.stdout.strip() == "healthy"
-      retries: 20
-      delay: 10
+        cmd: "docker compose -f {{ app_root }}/docker-compose.yml config --quiet"
       changed_when: false
 
-    - name: Verify Caddy reverse proxy serves frontend and backend /health
-      ansible.builtin.uri:
-        url: "{{ 'http://127.0.0.1/health' if app_domain == ':80' else 'https://' + app_domain + '/health' }}"
-        validate_certs: false
-        status_code: 200
-      register: health_check
-      retries: 6
+    - name: Ensure PostgreSQL 16 container is running (never deletes schooly_pgdata volume)
+      ansible.builtin.command:
+        cmd: "docker compose -f {{ app_root }}/docker-compose.yml up -d postgres"
+
+    - name: Wait for PostgreSQL 16 container to report healthy
+      ansible.builtin.command:
+        cmd: >-
+          docker inspect --format='{{ "{{" }}.State.Health.Status{{ "}}" }}' schooly-postgres
+      register: pg_health
+      until: pg_health.stdout | trim == "healthy"
+      retries: 18
       delay: 5
-      until: health_check.status == 200
-
-    - name: Prune dangling Docker images to save disk space
-      ansible.builtin.command: docker image prune -f
       changed_when: false
+
+    - name: Idempotently ensure least-privilege application DB role exists & password matches Vault
+      ansible.builtin.shell: |
+        set -euo pipefail
+        docker exec -i schooly-postgres /bin/sh < "{{ app_root }}/postgres-init/01-init-app-role.sh"
+      args:
+        executable: /bin/bash
+      register: pg_role_init
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Fail with sanitized diagnostic if PostgreSQL role initialization failed
+      ansible.builtin.fail:
+        msg: >-
+          PostgreSQL application role initialization failed with rc={{ pg_role_init.rc }}.
+          Stderr (sanitized): {{ (pg_role_init.stderr | default('')) | regex_replace('PASSWORD [^ ]+', 'PASSWORD [REDACTED]') }}
+      when: pg_role_init.rc != 0
+
+    - name: Configure daily encrypted PostgreSQL backup cron job
+      ansible.builtin.cron:
+        name: "Schooly daily encrypted PostgreSQL backup"
+        user: root
+        minute: "{{ backup_cron_minute | default('15') }}"
+        hour: "{{ backup_cron_hour | default('2') }}"
+        job: "{{ app_root }}/scripts/backup-postgres.sh >> /var/log/schooly-backup.log 2>&1"
+        state: "{{ 'present' if (backup_enabled | default(true) | bool) else 'absent' }}"
+
+    - name: Build and deploy versioned backend + Caddy with automatic rollback on failure
+      block:
+        - name: Build versioned backend image schooly-backend:{{ active_image_tag }}
+          ansible.builtin.command:
+            cmd: "docker compose -f {{ app_root }}/docker-compose.yml build backend"
+
+        - name: Recreate backend and Caddy containers (brief ~10-20s restart window; postgres untouched)
+          ansible.builtin.command:
+            cmd: "docker compose -f {{ app_root }}/docker-compose.yml up -d --no-deps backend caddy"
+
+        - name: Wait for schooly-backend container healthcheck to pass
+          ansible.builtin.command:
+            cmd: >-
+              docker inspect --format='{{ "{{" }}.State.Health.Status{{ "}}" }}' schooly-backend
+          register: backend_health
+          until: backend_health.stdout | trim == "healthy"
+          retries: 20
+          delay: 6
+          changed_when: false
+
+        - name: Verify Caddy reverse proxy serves backend /health
+          ansible.builtin.uri:
+            url: "{{ 'http://127.0.0.1/health' if api_domain == ':80' else 'https://' + api_domain + '/health' }}"
+            validate_certs: "{{ api_domain != ':80' }}"
+            status_code: 200
+          register: proxy_health
+          retries: 8
+          delay: 5
+          until: proxy_health.status == 200
+
+        - name: Record active_image_tag on successful deployment
+          ansible.builtin.copy:
+            dest: "{{ app_root }}/config/current_image_tag"
+            content: "{{ active_image_tag }}\n"
+            owner: "{{ deploy_user }}"
+            group: "{{ deploy_user }}"
+            mode: "0600"
+
+        - name: Reload Caddy configuration gracefully
+          ansible.builtin.command:
+            cmd: "docker exec schooly-caddy caddy reload --config /etc/caddy/Caddyfile"
+          changed_when: false
+          failed_when: false
+
+        - name: Prune dangling images older than 72h (keeps recent tagged images for rollback)
+          ansible.builtin.command:
+            cmd: "docker image prune -f --filter until=72h"
+          changed_when: false
+
+      rescue:
+        - name: Capture recent schooly-backend logs for troubleshooting
+          ansible.builtin.command:
+            cmd: "docker logs --tail 80 schooly-backend"
+          register: failed_backend_logs
+          changed_when: false
+          failed_when: false
+
+        - name: Check if a previous_image_tag is available for automatic rollback
+          ansible.builtin.stat:
+            path: "{{ app_root }}/config/previous_image_tag"
+          register: prev_tag_stat
+
+        - name: Read previous_image_tag
+          ansible.builtin.slurp:
+            src: "{{ app_root }}/config/previous_image_tag"
+          register: prev_tag_raw
+          when: prev_tag_stat.stat.exists
+
+        - name: Roll back docker-compose.yml and restart previous backend image
+          when:
+            - prev_tag_stat.stat.exists
+            - (prev_tag_raw.content | b64decode | trim) | length > 0
+            - (prev_tag_raw.content | b64decode | trim) != active_image_tag
+          block:
+            - name: Set active_image_tag back to previous_image_tag
+              ansible.builtin.set_fact:
+                active_image_tag: "{{ prev_tag_raw.content | b64decode | trim }}"
+
+            - name: Re-render docker-compose.yml pointing to previous image
+              ansible.builtin.template:
+                src: "../templates/docker-compose.prod.yml.j2"
+                dest: "{{ app_root }}/docker-compose.yml"
+                owner: "{{ deploy_user }}"
+                group: "{{ deploy_user }}"
+                mode: "0644"
+
+            - name: Restart backend on previous image
+              ansible.builtin.command:
+                cmd: "docker compose -f {{ app_root }}/docker-compose.yml up -d --no-deps --no-build backend"
+
+        - name: Fail deployment and surface backend logs
+          ansible.builtin.fail:
+            msg: >-
+              Deployment of image schooly-backend failed health verification.
+              {% if prev_tag_stat.stat.exists %}Automatic rollback triggered.{% endif %}
+              Last backend container logs:
+              {{ failed_backend_logs.stdout | default('') }}
+              {{ failed_backend_logs.stderr | default('') }}

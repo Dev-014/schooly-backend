@@ -76,8 +76,19 @@ public class AuthService {
         boolean isNew = false;
         User user = userRepository.findByPhone(phone).orElse(null);
         if (user == null) {
+            List<Student> guardianStudents = (phone == null || phone.isBlank())
+                    ? List.of()
+                    : studentRepository.findByGuardianPhone(phone.trim());
+            if (guardianStudents.isEmpty()) {
+                throw new UnauthorizedException(
+                        "No account found for phone number: " + phone + ". Please contact your school administrator."
+                );
+            }
             user = userRepository.save(newUser(phone));
             isNew = true;
+        }
+        if (user.getStatus() != null && !"ACTIVE".equalsIgnoreCase(user.getStatus())) {
+            throw new UnauthorizedException("User account is inactive. Please contact your school administrator.");
         }
         linkGuardianStudentsIfAny(user, phone);
         return toUserResponse(user, isNew);
@@ -192,10 +203,15 @@ public class AuthService {
         List<String> roleNames = new ArrayList<>(userRoles.stream().map(r -> extractRoleEnum(r).name()).distinct().toList());
         if (roleNames.isEmpty()) {
             boolean isParent = !studentParentRepository.findByIdParentUserId(user.getId()).isEmpty();
+            boolean isStudent = !studentRepository.findByUserId(user.getId()).isEmpty();
             if (isParent) {
                 roleNames.add("PARENT");
+            } else if (isStudent) {
+                roleNames.add("STUDENT");
             } else {
-                roleNames.add("STUDENT"); // Fallback for basic users
+                throw new UnauthorizedException(
+                        "No active role or school is assigned to this account. Please contact your school administrator."
+                );
             }
         }
 

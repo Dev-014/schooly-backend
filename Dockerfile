@@ -15,8 +15,8 @@ RUN mvn package -Dmaven.test.skip=true -B
 FROM eclipse-temurin:17-jre-jammy
 WORKDIR /app
 
-# Create non-root user for security
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core \
+# Create non-root user for security and install curl for container healthcheck
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core curl ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system appgroup && useradd --system --gid appgroup appuser
 USER appuser

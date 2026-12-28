@@ -1,0 +1,46 @@
+#!/bin/sh
+# Executed automatically by postgres:16-alpine on first volume initialization,
+# and idempotently re-executed by playbooks/deploy.yml to ensure role & password sync.
+# Uses PGPASSWORD from container env (scram-sha-256 compatible) and psql format(%I / %L)
+# so arbitrary password characters are handled safely without echoing secrets.
+set -eu
+
+: "${POSTGRES_USER:?POSTGRES_USER is required}"
+: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
+: "${POSTGRES_DB:?POSTGRES_DB is required}"
+: "${SCHOOLY_APP_DB_USER:?SCHOOLY_APP_DB_USER is required}"
+: "${SCHOOLY_APP_DB_PASSWORD:?SCHOOLY_APP_DB_PASSWORD is required}"
+
+export PGPASSWORD="$POSTGRES_PASSWORD"
+
+psql -v ON_ERROR_STOP=1 -q \
+  --username "$POSTGRES_USER" \
+  --dbname "$POSTGRES_DB" \
+  -v app_user="$SCHOOLY_APP_DB_USER" \
+  -v app_pass="$SCHOOLY_APP_DB_PASSWORD" \
+  -v target_db="$POSTGRES_DB" <<-'EOSQL' >/dev/null
+    SELECT set_config('schooly.app_user', :'app_user', false);
+    SELECT set_config('schooly.app_pass', :'app_pass', false);
+    SELECT set_config('schooly.target_db', :'target_db', false);
+
+    DO $$
+    DECLARE
+        v_user text := current_setting('schooly.app_user');
+        v_pass text := current_setting('schooly.app_pass');
+        v_db   text := current_setting('schooly.target_db');
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = v_user) THEN
+            EXECUTE format('CREATE ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE', v_user, v_pass);
+        ELSE
+            EXECUTE format('ALTER ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE', v_user, v_pass);
+        END IF;
+
+        EXECUTE format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO %I', v_db, v_user);
+        EXECUTE format('GRANT USAGE, CREATE ON SCHEMA public TO %I', v_user);
+        EXECUTE format('GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO %I', v_user);
+        EXECUTE format('GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO %I', v_user);
+        EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL PRIVILEGES ON TABLES TO %I', v_user);
+        EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL PRIVILEGES ON SEQUENCES TO %I', v_user);
+    END
+    $$;
+EOSQL

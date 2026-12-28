@@ -4,7 +4,9 @@ import com.school.erp.dto.superadmin.SchoolDto;
 import com.school.erp.entity.superadmin.School;
 import com.school.erp.entity.superadmin.SchoolSubscription;
 import com.school.erp.entity.superadmin.SubscriptionPlan;
+import com.school.erp.exception.ConflictException;
 import com.school.erp.exception.ResourceNotFoundException;
+import org.springframework.dao.DataIntegrityViolationException;
 import com.school.erp.repository.hr.StaffRepository;
 import com.school.erp.repository.student.StudentRepository;
 import com.school.erp.repository.superadmin.SchoolModuleAccessRepository;
@@ -16,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -69,8 +72,12 @@ public class SuperAdminSchoolService {
     public List<SchoolDto> getAllSchools(String status, String plan, String search) {
         return schoolRepository.findAll().stream()
                 .map(this::toDto)
-                .filter(dto -> status == null || status.equalsIgnoreCase("All") || status.isBlank()
-                        || status.equalsIgnoreCase(dto.getStatus()))
+                .filter(dto -> {
+                    if (status == null || status.equalsIgnoreCase("All") || status.isBlank()) {
+                        return !"DELETED".equalsIgnoreCase(dto.getStatus());
+                    }
+                    return status.equalsIgnoreCase(dto.getStatus());
+                })
                 .filter(dto -> {
                     if (plan == null || plan.equalsIgnoreCase("All") || plan.isBlank()) return true;
                     String canonicalFilter = canonicalPlanCode(plan);
@@ -129,9 +136,29 @@ public class SuperAdminSchoolService {
 
     @Transactional
     public void deleteSchool(Long id) {
+        deleteSchool(id, false);
+    }
+
+    @Transactional
+    public void deleteSchool(Long id, boolean hard) {
         School school = schoolRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("School not found for id " + id));
-        schoolRepository.delete(school);
+        if (hard) {
+            try {
+                schoolRepository.delete(school);
+                schoolRepository.flush();
+            } catch (DataIntegrityViolationException ex) {
+                throw new ConflictException(
+                        "Cannot permanently delete this school because linked records exist. Use Soft Delete instead."
+                );
+            }
+            return;
+        }
+        school.setStatus("DELETED");
+        Map<String, Object> metadata = school.getMetadata() != null ? new HashMap<>(school.getMetadata()) : new HashMap<>();
+        metadata.put("deletedAt", Instant.now().toString());
+        school.setMetadata(metadata);
+        schoolRepository.save(school);
     }
 
     private void updateEntityFromDto(School school, SchoolDto dto) {
@@ -258,7 +285,9 @@ public class SuperAdminSchoolService {
         String normalizedStatus = normalizeStatusForDisplay(school.getStatus());
 
         String healthStatus = "Healthy";
-        if ("Suspended".equalsIgnoreCase(normalizedStatus) || "Inactive".equalsIgnoreCase(normalizedStatus)) {
+        if ("Suspended".equalsIgnoreCase(normalizedStatus)
+                || "Inactive".equalsIgnoreCase(normalizedStatus)
+                || "Deleted".equalsIgnoreCase(normalizedStatus)) {
             healthStatus = "Critical";
         } else if ("Draft".equalsIgnoreCase(normalizedStatus)) {
             healthStatus = "Warning";
@@ -336,6 +365,7 @@ public class SuperAdminSchoolService {
         if ("ACTIVE".equals(u)) return "Active";
         if ("SUSPENDED".equals(u)) return "Suspended";
         if ("INACTIVE".equals(u)) return "Inactive";
+        if ("DELETED".equals(u)) return "Deleted";
         if ("DRAFT".equals(u) || "PENDING".equals(u) || "ONBOARDING".equals(u)) return "Draft";
         return raw.trim();
     }
@@ -343,7 +373,7 @@ public class SuperAdminSchoolService {
     private String normalizeStatusForStorage(String raw) {
         if (raw == null || raw.isBlank()) return "ACTIVE";
         String u = raw.trim().toUpperCase();
-        if ("ACTIVE".equals(u) || "SUSPENDED".equals(u) || "INACTIVE".equals(u) || "DRAFT".equals(u)) {
+        if ("ACTIVE".equals(u) || "SUSPENDED".equals(u) || "INACTIVE".equals(u) || "DRAFT".equals(u) || "DELETED".equals(u)) {
             return u;
         }
         return raw.trim().toUpperCase();
