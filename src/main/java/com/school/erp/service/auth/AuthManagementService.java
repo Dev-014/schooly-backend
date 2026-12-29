@@ -196,6 +196,9 @@ public class AuthManagementService {
     }
 
     private String getClientIp(HttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
         String xfHeader = request.getHeader("X-Forwarded-For");
         if (xfHeader == null) {
             return request.getRemoteAddr();
