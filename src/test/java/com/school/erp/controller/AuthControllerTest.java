@@ -118,6 +118,50 @@ class AuthControllerTest {
     }
 
     @Test
+    void requestPasswordReset_shouldReturnGenericMessageWithoutToken() throws Exception {
+        mockMvc.perform(post("/auth/password-reset/request")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "email": "user@dm-tech.in"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("success"))
+                .andExpect(jsonPath("$.token").doesNotExist())
+                .andExpect(jsonPath("$.data").doesNotExist())
+                .andExpect(jsonPath("$.message").value(
+                        "If an account exists for that email address, password reset instructions have been processed."
+                ));
+    }
+
+    @Test
+    void loginWithCredentials_shouldReturnVerifyPayload() throws Exception {
+        LoginVerifyResponse response = new LoginVerifyResponse(
+                1L, "9999999999", "John Admin", "admin@example.com",
+                "ADMIN", List.of("ADMIN"), List.of(),
+                false, false, List.of(),
+                "access-token", "refresh-token", List.of(new PermissionContextDto("ALL", "GLOBAL")),
+                List.of(new PersonaDto("ADMIN", "ADMIN", RoleArchetype.SCHOOL_ADMIN)),
+                new PersonaDto("ADMIN", "ADMIN", RoleArchetype.SCHOOL_ADMIN)
+        );
+        when(authService.loginWithCredentials(any(), any())).thenReturn(response);
+
+        mockMvc.perform(post("/auth/login/credentials")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "identifier": "admin@example.com",
+                                  "password": "Schooly@123"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("success"))
+                .andExpect(jsonPath("$.data.accessToken").value("access-token"))
+                .andExpect(jsonPath("$.data.primaryRole").value("ADMIN"));
+    }
+
+    @Test
     void selectSchool_shouldReturnTokenPayload() throws Exception {
         when(authService.selectSchool(eq(1L), eq(10L), isNull()))
                 .thenReturn(new AuthTokenResponse(1L, 10L, null, "Teacher Name", "TEACHER", "access-token", "refresh-token", java.util.List.of(new PermissionContextDto("ALL", "GLOBAL")),
