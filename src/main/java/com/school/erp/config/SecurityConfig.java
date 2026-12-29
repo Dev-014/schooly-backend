@@ -8,6 +8,8 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.config.http.SessionCreationPolicy;
 
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import com.school.erp.security.JwtAuthenticationFilter;
 import com.school.erp.security.RateLimitFilter;
@@ -26,6 +28,11 @@ public class SecurityConfig {
     ) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.rateLimitFilter = rateLimitFilter;
+    }
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
     }
 
     @Bean
@@ -54,6 +61,8 @@ public class SecurityConfig {
                     jakarta.servlet.DispatcherType.ASYNC,
                     jakarta.servlet.DispatcherType.ERROR
                 ).permitAll()
+                // Authenticated account self-service endpoints must be matched BEFORE /auth/** permitAll
+                .requestMatchers("/auth/me", "/auth/me/**", "/api/v1/auth/me", "/api/v1/auth/me/**").authenticated()
                 // Public endpoints (e.g., auth, health, onboarding, students, staff, swagger, catalog)
                 .requestMatchers(
                     "/auth/**", "/api/v1/auth/**", "/onboarding/**", "/api/v1/onboarding/**",

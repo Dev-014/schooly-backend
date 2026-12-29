@@ -32,8 +32,14 @@ public class User {
     @Column(name = "email")
     private String email;
 
+    @Column(name = "username")
+    private String username;
+
     @Column(name = "password_hash")
     private String passwordHash;
+
+    @Column(name = "password_updated_at")
+    private LocalDateTime passwordUpdatedAt;
 
     @Column(name = "status", nullable = false)
     private String status;

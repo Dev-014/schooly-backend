@@ -30,10 +30,13 @@ public class AuthController {
     }
 
     @PostMapping("/password-reset/request")
-    @Operation(summary = "Request Password Reset", description = "Generates a reset token")
-    public ResponseEntity<?> requestPasswordReset(@RequestBody @Valid PasswordResetRequest request, HttpServletRequest httpRequest) {
-        String token = newAuthService.requestPasswordReset(request, httpRequest);
-        return ResponseEntity.ok(java.util.Collections.singletonMap("token", token));
+    @Operation(summary = "Request Password Reset", description = "Queues a password reset email if an account exists for the given email address")
+    public ResponseEntity<ApiResponse<Void>> requestPasswordReset(@RequestBody @Valid PasswordResetRequest request, HttpServletRequest httpRequest) {
+        newAuthService.requestPasswordReset(request, httpRequest);
+        return ResponseEntity.ok(ApiResponse.success(
+                null,
+                "If an account exists for that email address, password reset instructions have been processed."
+        ));
     }
 
     @PostMapping("/password-reset/reset")
@@ -62,6 +65,20 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.success(
                 authService.loginOrSignup(request.phone()),
                 "Login/signup processed successfully"
+        ));
+    }
+
+    @PostMapping("/login/credentials")
+    @Operation(summary = "Credential Login", description = "Authenticates a user by email, mobile number, or username and password.")
+    public ResponseEntity<ApiResponse<LoginVerifyResponse>> loginWithCredentials(
+            @Valid @RequestBody CredentialLoginRequest request,
+            HttpServletRequest httpServletRequest
+    ) {
+        String userAgent = httpServletRequest.getHeader("User-Agent");
+        String deviceInfo = userAgent == null ? null : "{\"userAgent\":\"" + userAgent.replace("\"", "\\\"") + "\"}";
+        return ResponseEntity.ok(ApiResponse.success(
+                authService.loginWithCredentials(request, deviceInfo),
+                "Logged in successfully"
         ));
     }
 
@@ -146,6 +163,54 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.success(
                 authService.getCurrentUser(authUser.userId()),
                 "Current user fetched successfully"
+        ));
+    }
+
+    @GetMapping("/me/credentials")
+    @Operation(summary = "Get Account Credentials", description = "Returns the authenticated user's login identifiers and password status (never plaintext password)")
+    public ResponseEntity<ApiResponse<AccountCredentialsResponse>> getMyCredentials() {
+        AuthenticatedUser authUser = AuthContextHolder.get();
+        return ResponseEntity.ok(ApiResponse.success(
+                authService.getAccountCredentials(authUser.userId()),
+                "Account credentials fetched successfully"
+        ));
+    }
+
+    @PutMapping("/me/username")
+    @Operation(summary = "Update Username", description = "Sets or updates the authenticated user's unique username")
+    public ResponseEntity<ApiResponse<AccountCredentialsResponse>> updateMyUsername(
+            @Valid @RequestBody UpdateUsernameRequest request
+    ) {
+        AuthenticatedUser authUser = AuthContextHolder.get();
+        return ResponseEntity.ok(ApiResponse.success(
+                authService.updateUsername(authUser.userId(), request.username()),
+                "Username updated successfully"
+        ));
+    }
+
+    @PostMapping("/me/change-password")
+    @Operation(summary = "Change Password", description = "Changes the authenticated user's password after verifying the current password")
+    public ResponseEntity<ApiResponse<Void>> changeMyPassword(
+            @Valid @RequestBody ChangePasswordRequest request
+    ) {
+        AuthenticatedUser authUser = AuthContextHolder.get();
+        authService.changePassword(authUser.userId(), request);
+        return ResponseEntity.ok(ApiResponse.success(null, "Password changed successfully"));
+    }
+
+    @PostMapping("/me/send-reset-link")
+    @Operation(summary = "Send Password Reset Link", description = "Queues a password reset email to the authenticated user's registered email address")
+    public ResponseEntity<ApiResponse<Void>> sendMyResetLink(HttpServletRequest httpRequest) {
+        AuthenticatedUser authUser = AuthContextHolder.get();
+        AccountCredentialsResponse creds = authService.getAccountCredentials(authUser.userId());
+        if (creds.email() != null && !creds.email().isBlank()) {
+            PasswordResetRequest req = new PasswordResetRequest();
+            req.setEmail(creds.email());
+            newAuthService.requestPasswordReset(req, httpRequest);
+        }
+        return ResponseEntity.ok(ApiResponse.success(
+                null,
+                "If an email address is registered on your account, password reset instructions have been queued."
         ));
     }
 

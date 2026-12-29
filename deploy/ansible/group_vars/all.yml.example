@@ -89,6 +89,21 @@ byog_mode: "LIVE"
 # --- Optional Firebase Push Notifications ---
 firebase_credentials_json: "{{ vault_firebase_credentials_json | default('') }}"
 
+# --- Amazon SES SMTP Transactional Email (ap-south-1 Mumbai) ---
+# Set mail_transport: "smtp" once vault_ses_smtp_username and vault_ses_smtp_password are set in vault.yml
+mail_transport: "smtp"
+smtp_host: "email-smtp.ap-south-1.amazonaws.com"
+smtp_port: 587
+ses_smtp_username: "{{ vault_ses_smtp_username | default('') }}"
+ses_smtp_password: "{{ vault_ses_smtp_password | default('') }}"
+mail_from_address: "no-reply@dm-tech.in"
+mail_from_name: "Schooly"
+smtp_connection_timeout_ms: 5000
+smtp_read_timeout_ms: 10000
+smtp_write_timeout_ms: 10000
+app_frontend_base_url: "REPLACE_WITH_HTTPS_FRONTEND_URL"
+app_auth_reset_token_expiry_minutes: 60
+
 # --- Automated Daily PostgreSQL Backups ---
 backup_enabled: true
 backup_cron_hour: "2"

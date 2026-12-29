@@ -43,6 +43,8 @@ public class AuthService {
     private final AuthorizationService authorizationService;
     private final RoleSyncService roleSyncService;
     private final com.school.erp.repository.auth.RolePermissionRepository rolePermissionRepository;
+    private static final org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder PASSWORD_ENCODER =
+            new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder();
 
     public AuthService(
             UserRepository userRepository,
@@ -198,6 +200,61 @@ public class AuthService {
         if (user.getStatus() != null && !"ACTIVE".equalsIgnoreCase(user.getStatus())) {
             throw new UnauthorizedException("User account is inactive. Please contact your school administrator.");
         }
+
+        return buildLoginVerifyResponse(user, deviceInfo);
+    }
+
+    @Transactional
+    public LoginVerifyResponse loginWithCredentials(CredentialLoginRequest request, String deviceInfo) {
+        String rawIdentifier = request.identifier() != null ? request.identifier().trim() : "";
+        if (rawIdentifier.isEmpty()) {
+            throw new UnauthorizedException("Invalid credentials");
+        }
+
+        User user = resolveUserByIdentifier(rawIdentifier)
+                .orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
+
+        if (user.getStatus() != null && !"ACTIVE".equalsIgnoreCase(user.getStatus())) {
+            throw new UnauthorizedException("User account is inactive. Please contact your school administrator.");
+        }
+
+        String storedHash = user.getPasswordHash();
+        if (storedHash == null || storedHash.isBlank() || !PASSWORD_ENCODER.matches(request.password(), storedHash)) {
+            throw new UnauthorizedException("Invalid credentials");
+        }
+
+        return buildLoginVerifyResponse(user, deviceInfo);
+    }
+
+    private java.util.Optional<User> resolveUserByIdentifier(String identifier) {
+        if (identifier.contains("@")) {
+            return userRepository.findByEmailIgnoreCase(identifier);
+        }
+        String digits = identifier.replaceAll("[\\s\\-()+]", "");
+        if (digits.matches("^\\d{10,15}$")) {
+            var direct = userRepository.findByPhone(digits);
+            if (direct.isPresent()) {
+                return direct;
+            }
+            if (digits.length() > 10 && digits.startsWith("91")) {
+                var stripped = userRepository.findByPhone(digits.substring(digits.length() - 10));
+                if (stripped.isPresent()) {
+                    return stripped;
+                }
+            }
+            var exactRaw = userRepository.findByPhone(identifier);
+            if (exactRaw.isPresent()) {
+                return exactRaw;
+            }
+        }
+        var byUsername = userRepository.findByUsernameIgnoreCase(identifier);
+        if (byUsername.isPresent()) {
+            return byUsername;
+        }
+        return userRepository.findByEmailIgnoreCase(identifier);
+    }
+
+    private LoginVerifyResponse buildLoginVerifyResponse(User user, String deviceInfo) {
 
         List<UserRoleMapping> userRoles = userRoleMappingRepository.findByUserIdAndIsActiveTrue(user.getId());
         List<String> roleNames = new ArrayList<>(userRoles.stream().map(r -> extractRoleEnum(r).name()).distinct().toList());
@@ -502,7 +559,8 @@ public class AuthService {
                     newUser.setName(request.name());
                     newUser.setEmail(request.email());
                     if (request.password() != null && !request.password().isBlank()) {
-                        newUser.setPasswordHash(request.password()); // TODO: hash with BCrypt
+                        newUser.setPasswordHash(PASSWORD_ENCODER.encode(request.password()));
+                        newUser.setPasswordUpdatedAt(java.time.LocalDateTime.now());
                     }
                     return userRepository.save(newUser);
                 });
@@ -843,6 +901,65 @@ public class AuthService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found for id " + userId));
         return toUserResponse(user, false);
+    }
+
+    @Transactional(readOnly = true)
+    public AccountCredentialsResponse getAccountCredentials(Long userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found for id " + userId));
+
+        List<String> roles = userRoleMappingRepository.findByUserIdAndIsActiveTrue(userId).stream()
+                .map(r -> extractRoleEnum(r).name())
+                .distinct()
+                .toList();
+
+        String admissionNo = studentRepository.findByUserId(userId).stream()
+                .map(Student::getAdmissionNo)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+
+        boolean hasPassword = user.getPasswordHash() != null && !user.getPasswordHash().isBlank();
+        return new AccountCredentialsResponse(
+                user.getId(),
+                user.getName(),
+                user.getUsername(),
+                user.getEmail(),
+                user.getPhone(),
+                admissionNo,
+                hasPassword,
+                user.getPasswordUpdatedAt(),
+                roles
+        );
+    }
+
+    @Transactional
+    public AccountCredentialsResponse updateUsername(Long userId, String rawUsername) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found for id " + userId));
+        String cleaned = rawUsername == null ? "" : rawUsername.trim();
+        if (cleaned.isEmpty()) {
+            throw new BadRequestException("Username cannot be empty");
+        }
+        if (userRepository.existsByUsernameIgnoreCaseAndIdNot(cleaned, userId)) {
+            throw new BadRequestException("Username is already taken");
+        }
+        user.setUsername(cleaned);
+        userRepository.save(user);
+        return getAccountCredentials(userId);
+    }
+
+    @Transactional
+    public void changePassword(Long userId, ChangePasswordRequest request) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found for id " + userId));
+        if (user.getPasswordHash() == null || user.getPasswordHash().isBlank()
+                || !PASSWORD_ENCODER.matches(request.currentPassword(), user.getPasswordHash())) {
+            throw new BadRequestException("Current password is incorrect");
+        }
+        user.setPasswordHash(PASSWORD_ENCODER.encode(request.newPassword()));
+        user.setPasswordUpdatedAt(java.time.LocalDateTime.now());
+        userRepository.save(user);
     }
 
     // ──────────────────────────────────────────────

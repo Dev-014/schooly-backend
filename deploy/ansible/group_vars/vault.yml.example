@@ -30,3 +30,8 @@ vault_byog_encryption_key: ""
 
 # Optional Firebase Admin SDK service account JSON (single-line JSON string)
 vault_firebase_credentials_json: ""
+
+# Amazon SES SMTP credentials (ap-south-1 Mumbai)
+# Generated in AWS Console -> SES -> SMTP settings -> Create SMTP credentials
+vault_ses_smtp_username: ""
+vault_ses_smtp_password: ""

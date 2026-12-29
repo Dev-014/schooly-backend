@@ -1,5 +1,6 @@
 package com.school.erp.service.superadmin;
 
+import com.school.erp.config.MailProperties;
 import com.school.erp.dto.superadmin.PasswordResetDTO;
 import com.school.erp.dto.superadmin.UserRequestDTO;
 import com.school.erp.entity.common.PasswordReset;
@@ -8,12 +9,18 @@ import com.school.erp.entity.common.UserRequest;
 import com.school.erp.repository.common.PasswordResetRepository;
 import com.school.erp.repository.auth.UserRepository;
 import com.school.erp.repository.common.UserRequestRepository;
+import com.school.erp.service.email.EmailService;
+import com.school.erp.service.notification.NotificationDelivery;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -24,6 +31,8 @@ public class UserSupportService {
     private final PasswordResetRepository passwordResetRepository;
     private final UserRequestRepository userRequestRepository;
     private final UserRepository userRepository;
+    private final EmailService emailService;
+    private final MailProperties mailProperties;
 
     @Transactional
     public PasswordResetDTO sendPasswordResetLink(Long userId) {
@@ -36,7 +45,31 @@ public class UserSupportService {
         
         passwordResetRepository.save(reset);
 
-        log.info("Password reset link generated for userId={} email={}", userId, user.getEmail());
+        String correlationId = UUID.randomUUID().toString();
+        if (StringUtils.hasText(user.getEmail())) {
+            String baseUrl = StringUtils.hasText(mailProperties.getFrontendBaseUrl())
+                    ? mailProperties.getFrontendBaseUrl().trim().replaceAll("/+$", "")
+                    : "http://localhost:3000";
+            String encodedToken = URLEncoder.encode(reset.getToken().toString(), StandardCharsets.UTF_8);
+            String resetLink = baseUrl + "/reset-password?token=" + encodedToken;
+            String recipientEmail = user.getEmail();
+            String recipientName = user.getName();
+            int expiryMinutes = Math.max(5, mailProperties.getPasswordResetExpiryMinutes());
+
+            NotificationDelivery.afterCommit(() ->
+                    emailService.sendPasswordResetEmail(
+                            recipientEmail,
+                            recipientName,
+                            resetLink,
+                            expiryMinutes,
+                            correlationId
+                    )
+            );
+            log.info("Admin-initiated password reset email queued: correlationId={} userId={}", correlationId, userId);
+        } else {
+            log.warn("Admin-initiated password reset skipped email (user has no email): correlationId={} userId={}",
+                    correlationId, userId);
+        }
 
         return mapToPasswordResetDTO(reset);
     }

@@ -34,6 +34,8 @@
           - backup_passphrase | length >= 16
           - storage_provider in ['local', 'r2']
           - "(storage_provider != 'r2') or ((r2_endpoint | default('') | length > 0) and ('REPLACE_WITH' not in (r2_endpoint | default(''))) and (r2_bucket | default('') | length > 0) and ('REPLACE_WITH' not in (r2_bucket | default(''))) and (r2_access_key_id | default('') | length > 0) and (r2_secret_access_key | default('') | length > 0))"
+          - "(mail_transport | default('disabled')) in ['smtp', 'log', 'disabled']"
+          - "((mail_transport | default('disabled')) != 'smtp') or ((smtp_host | default('') | length > 0) and (ses_smtp_username | default('') | length > 0) and (ses_smtp_password | default('') | length > 0) and (mail_from_address | default('') | length > 0))"
         fail_msg: >-
           Pre-deployment validation failed. Replace all REPLACE_WITH_* placeholders in
           group_vars/all.yml (api_domain, repo_url_backend, app_cors_allowed_origins, and R2
