@@ -4,14 +4,21 @@ import com.school.erp.dto.crm.*;
 import com.school.erp.entity.crm.*;
 import com.school.erp.repository.crm.*;
 import com.school.erp.repository.auth.UserRepository;
+import com.school.erp.service.email.EmailMessage;
+import com.school.erp.service.email.EmailService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.util.HtmlUtils;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class SalesCrmService {
@@ -22,6 +29,10 @@ public class SalesCrmService {
     private final CrmQuotationRepository quotationRepository;
     private final CrmActivityLogRepository activityLogRepository;
     private final UserRepository userRepository;
+    private final EmailService emailService;
+
+    @Value("${app.mail.inquiry-to:help@dm-tech.in}")
+    private String inquiryToEmail = "help@dm-tech.in";
 
     @Transactional(readOnly = true)
     public CrmDashboardStatsDto getDashboardStats() {
@@ -91,6 +102,79 @@ public class SalesCrmService {
         logActivity(lead, null, "Lead Created", "New lead generated from " + request.getLeadSource());
         
         return mapToLeadDto(lead);
+    }
+
+    @Transactional
+    public CrmLeadDto createPublicInquiry(PublicInquiryRequest request) {
+        String cleanPhone = request.getPhone() == null ? "" : request.getPhone().trim();
+        String cleanSubject = request.getSubject().trim();
+        String cleanMessage = request.getMessage().trim();
+        String sourcePage = (request.getSourcePage() == null || request.getSourcePage().isBlank())
+                ? "https://dm-tech.in/contact#contact-form"
+                : request.getSourcePage().trim();
+
+        CrmLead lead = new CrmLead();
+        lead.setSchoolName(request.getInstitution().trim());
+        lead.setPrincipalName(request.getName().trim());
+        lead.setEmail(request.getEmail().trim());
+        lead.setMobile(cleanPhone);
+        lead.setExistingProblems(cleanSubject);
+        lead.setNotes("Subject: " + cleanSubject + "\nSource: " + sourcePage + "\n\n" + cleanMessage);
+        lead.setLeadSource(CrmLeadSource.WEBSITE);
+        lead.setPipelineStage(CrmPipelineStage.NEW);
+        lead.setStatus("ACTIVE");
+        lead.setPriority("MEDIUM");
+
+        lead = leadRepository.save(lead);
+        logActivity(lead, null, "Website Inquiry", "New inquiry submitted from " + sourcePage + " — " + cleanSubject);
+
+        notifyInquiryRecipient(lead, cleanSubject, cleanMessage, sourcePage);
+        return mapToLeadDto(lead);
+    }
+
+    private void notifyInquiryRecipient(CrmLead lead, String subject, String message, String sourcePage) {
+        if (inquiryToEmail == null || inquiryToEmail.isBlank()) {
+            return;
+        }
+        String correlationId = UUID.randomUUID().toString();
+        String phoneDisplay = (lead.getMobile() == null || lead.getMobile().isBlank()) ? "Not provided" : lead.getMobile();
+        String textBody = "New website inquiry received (Lead #" + lead.getId() + ")\n\n"
+                + "Name: " + lead.getPrincipalName() + "\n"
+                + "Institution: " + lead.getSchoolName() + "\n"
+                + "Email: " + lead.getEmail() + "\n"
+                + "Phone: " + phoneDisplay + "\n"
+                + "Subject: " + subject + "\n"
+                + "Source: " + sourcePage + "\n\n"
+                + "Message:\n" + message + "\n";
+
+        String htmlBody = "<div style=\"font-family:Inter,Arial,sans-serif;color:#0f172a;line-height:1.5;\">"
+                + "<h2 style=\"margin:0 0 12px;\">New Website Inquiry (Lead #" + lead.getId() + ")</h2>"
+                + "<table style=\"border-collapse:collapse;width:100%;max-width:560px;margin-bottom:16px;\">"
+                + "<tr><td style=\"padding:6px 0;font-weight:600;width:120px;\">Name</td><td>" + HtmlUtils.htmlEscape(lead.getPrincipalName()) + "</td></tr>"
+                + "<tr><td style=\"padding:6px 0;font-weight:600;\">Institution</td><td>" + HtmlUtils.htmlEscape(lead.getSchoolName()) + "</td></tr>"
+                + "<tr><td style=\"padding:6px 0;font-weight:600;\">Email</td><td>" + HtmlUtils.htmlEscape(lead.getEmail()) + "</td></tr>"
+                + "<tr><td style=\"padding:6px 0;font-weight:600;\">Phone</td><td>" + HtmlUtils.htmlEscape(phoneDisplay) + "</td></tr>"
+                + "<tr><td style=\"padding:6px 0;font-weight:600;\">Subject</td><td>" + HtmlUtils.htmlEscape(subject) + "</td></tr>"
+                + "<tr><td style=\"padding:6px 0;font-weight:600;\">Source</td><td>" + HtmlUtils.htmlEscape(sourcePage) + "</td></tr>"
+                + "</table>"
+                + "<div style=\"padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;white-space:pre-wrap;\">"
+                + HtmlUtils.htmlEscape(message)
+                + "</div>"
+                + "</div>";
+
+        try {
+            emailService.sendAsync(EmailMessage.builder()
+                    .to(inquiryToEmail.trim())
+                    .subject("[Schooly Inquiry] " + subject)
+                    .textBody(textBody)
+                    .htmlBody(htmlBody)
+                    .category("WEBSITE_INQUIRY")
+                    .correlationId(correlationId)
+                    .build());
+        } catch (Exception ex) {
+            log.warn("Failed to queue website inquiry email notification: leadId={} correlationId={}",
+                    lead.getId(), correlationId, ex);
+        }
     }
 
     @Transactional

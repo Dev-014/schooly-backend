@@ -28,6 +28,7 @@ psql -v ON_ERROR_STOP=1 -q \
         v_user text := current_setting('schooly.app_user');
         v_pass text := current_setting('schooly.app_pass');
         v_db   text := current_setting('schooly.target_db');
+        v_obj  record;
     BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = v_user) THEN
             EXECUTE format('CREATE ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE', v_user, v_pass);
@@ -41,6 +42,24 @@ psql -v ON_ERROR_STOP=1 -q \
         EXECUTE format('GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO %I', v_user);
         EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL PRIVILEGES ON TABLES TO %I', v_user);
         EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL PRIVILEGES ON SEQUENCES TO %I', v_user);
+
+        -- Ensure existing tables/sequences/views in public schema are owned by the app role
+        -- so Flyway migrations (ALTER TABLE / CREATE INDEX) succeed.
+        FOR v_obj IN
+            SELECT format('%I.%I', schemaname, tablename) AS fqname, 'TABLE' AS kind
+            FROM pg_tables
+            WHERE schemaname = 'public' AND tableowner <> v_user
+            UNION ALL
+            SELECT format('%I.%I', schemaname, sequencename) AS fqname, 'SEQUENCE' AS kind
+            FROM pg_sequences
+            WHERE schemaname = 'public' AND sequenceowner <> v_user
+            UNION ALL
+            SELECT format('%I.%I', schemaname, viewname) AS fqname, 'VIEW' AS kind
+            FROM pg_views
+            WHERE schemaname = 'public' AND viewowner <> v_user
+        LOOP
+            EXECUTE format('ALTER %s %s OWNER TO %I', v_obj.kind, v_obj.fqname, v_user);
+        END LOOP;
     END
     $$;
 EOSQL

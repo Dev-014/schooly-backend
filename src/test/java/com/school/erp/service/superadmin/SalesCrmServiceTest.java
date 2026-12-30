@@ -1,13 +1,19 @@
 package com.school.erp.service.superadmin;
 
 import com.school.erp.dto.crm.CrmDashboardStatsDto;
+import com.school.erp.dto.crm.CrmLeadDto;
+import com.school.erp.dto.crm.PublicInquiryRequest;
 import com.school.erp.entity.crm.CrmLead;
+import com.school.erp.entity.crm.CrmLeadSource;
 import com.school.erp.entity.crm.CrmPipelineStage;
 import com.school.erp.repository.crm.*;
 import com.school.erp.repository.auth.UserRepository;
+import com.school.erp.service.email.EmailMessage;
+import com.school.erp.service.email.EmailService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -15,6 +21,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -37,6 +46,9 @@ public class SalesCrmServiceTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private EmailService emailService;
 
     @InjectMocks
     private SalesCrmService salesCrmService;
@@ -62,5 +74,39 @@ public class SalesCrmServiceTest {
         assertEquals(1L, stats.getNewLeads());
         assertEquals(1L, stats.getWonDeals());
         assertEquals(50.0, stats.getConversionRate());
+    }
+
+    @Test
+    void testCreatePublicInquirySavesLeadAndQueuesEmail() {
+        when(leadRepository.save(any(CrmLead.class))).thenAnswer(inv -> {
+            CrmLead l = inv.getArgument(0);
+            l.setId(42L);
+            return l;
+        });
+
+        PublicInquiryRequest req = new PublicInquiryRequest();
+        req.setName("Aarav Sharma");
+        req.setEmail("principal@greenvalley.edu");
+        req.setPhone("9876543210");
+        req.setInstitution("Green Valley Public School");
+        req.setSubject("School ERP demo inquiry");
+        req.setMessage("We want a demo for 800 students next week.");
+
+        CrmLeadDto result = salesCrmService.createPublicInquiry(req);
+
+        assertEquals(42L, result.getId());
+        assertEquals("Green Valley Public School", result.getSchoolName());
+        assertEquals("Aarav Sharma", result.getPrincipalName());
+        assertEquals("principal@greenvalley.edu", result.getEmail());
+        assertEquals("9876543210", result.getMobile());
+        assertEquals(CrmLeadSource.WEBSITE, result.getLeadSource());
+        assertEquals(CrmPipelineStage.NEW, result.getPipelineStage());
+
+        ArgumentCaptor<EmailMessage> mailCaptor = ArgumentCaptor.forClass(EmailMessage.class);
+        verify(emailService).sendAsync(mailCaptor.capture());
+        assertEquals("help@dm-tech.in", mailCaptor.getValue().getTo());
+        assertEquals("WEBSITE_INQUIRY", mailCaptor.getValue().getCategory());
+        assertTrue(mailCaptor.getValue().getSubject().contains("School ERP demo inquiry"));
+        assertTrue(mailCaptor.getValue().getTextBody().contains("Green Valley Public School"));
     }
 }
