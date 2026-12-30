@@ -77,6 +77,7 @@ public class SecurityConfig {
                     "/api/v1/webhooks/razorpay", "/api/v1/webhooks/razorpay/schools/*",
                     "/webjars/**", "/error", "/"
                 ).permitAll()
+                .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/public/inquiries", "/api/public/inquiries").permitAll()
                 .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/cms/**", "/api/cms/**").permitAll()
                 // Secure by default: any new endpoint requires an authenticated JWT principal
                 .anyRequest().authenticated()

@@ -19,7 +19,7 @@ public class CorsConfig {
     private final List<String> allowedOriginPatterns;
 
     public CorsConfig(
-            @Value("${app.cors.allowed-origins:http://localhost:*,http://127.0.0.1:*,https://*.vercel.app,https://*.netlify.app,https://*.onrender.com}")
+            @Value("${app.cors.allowed-origins:http://localhost:*,http://127.0.0.1:*,https://dm-tech.in,https://www.dm-tech.in,https://*.dm-tech.in,https://*.vercel.app,https://*.netlify.app,https://*.onrender.com}")
             String allowedOrigins
     ) {
         this.allowedOriginPatterns = Arrays.stream(allowedOrigins.split(","))
