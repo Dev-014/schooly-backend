@@ -173,6 +173,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return "GET".equalsIgnoreCase(method);
         }
 
+        // Public website contact inquiry submission (dm-tech.in/contact)
+        if ("POST".equalsIgnoreCase(method) &&
+            (requestUri.equals("/api/v1/public/inquiries") || requestUri.equals("/api/public/inquiries"))) {
+            return true;
+        }
+
         // Mock S3 presigned upload & download endpoints emulate AWS S3 presigned URLs without Bearer header
         if (requestUri.startsWith("/api/v1/files/mock-s3-upload") || requestUri.startsWith("/api/v1/files/mock-s3-download")) {
             return true;
